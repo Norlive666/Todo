@@ -76,6 +76,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void schedule(double millis, String mode) { runOnUiThread(() -> TimerReceiver.schedule(MainActivity.this, (long)millis, mode)); }
         @JavascriptInterface public void cancel() { runOnUiThread(() -> TimerReceiver.cancel(MainActivity.this)); }
         @JavascriptInterface public void complete(double millis) { runOnUiThread(() -> TimerReceiver.complete(MainActivity.this, (long)millis)); }
+        @JavascriptInterface public void timerAlerts(boolean countdown, boolean finished, boolean vibrate) {
+            runOnUiThread(() -> TimerReceiver.setAlerts(MainActivity.this, countdown, finished, vibrate));
+        }
         @JavascriptInterface public void guardConfig(String json, String taskRules) {
             try { new org.json.JSONObject(json); new org.json.JSONObject(taskRules); FocusSupervisor.prefs(MainActivity.this).edit().putString("config",json).putString("taskRules",taskRules).apply(); } catch(org.json.JSONException ignored) {}
         }
