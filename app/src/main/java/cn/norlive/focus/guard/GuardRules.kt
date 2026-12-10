@@ -8,8 +8,11 @@ object GuardRules {
     private val BILI_SHORT_ACTIVITY: Pattern = Pattern.compile(
         "(?i)(?:^|[.$])(?:story|vertical_?video|short_?video)(?:[a-z0-9_$]*activity|\\.)"
     )
+    private val BILI_VIDEO_ACTIVITY: Pattern = Pattern.compile(
+        "(?i)(?:videodetail|videoplayer|unitedbizdetails|videodetails)(?:[a-z0-9_$]*activity)?"
+    )
     private val BILI_SHORT_VIEW: Pattern = Pattern.compile(
-        "(?:story(?:_video)?|vertical(?:_video)?|short_video)_(?:root|container|pager|view_?pager|recycler|player)"
+        "(?:story_ctrl_router|vertical_container|(?:story(?:_video)?|vertical(?:_video)?|short_video)_(?:root|container|pager|view_?pager|recycler|player|ctrl_router|like|reply|share|danmaku|video))"
     )
     private val BV_PATTERN: Pattern = Pattern.compile("(?i)BV[0-9a-z]{10}")
 
@@ -18,6 +21,9 @@ object GuardRules {
 
     fun isBiliShortActivity(activity: String): Boolean =
         BILI_SHORT_ACTIVITY.matcher(activity).find()
+
+    fun isBiliVideoActivity(activity: String): Boolean =
+        BILI_VIDEO_ACTIVITY.matcher(activity).find()
 
     fun isBiliShortView(
         idSuffix: String,

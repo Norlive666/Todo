@@ -46,7 +46,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
     private var currentPackage = ""
     private var currentWindow = -1
-    private var currentActivity = ""
+    private val lastActivityByPackage = mutableMapOf<String, String>()
     private var pendingHintPackage = ""
     private var pendingHintAtUptime = 0L
 
@@ -169,7 +169,6 @@ class FocusAccessibilityService : AccessibilityService() {
                     if (winId == currentWindow) {
                         currentWindow = -1
                         currentPackage = ""
-                        currentActivity = ""
                     }
                 }
                 ensureFallbackLoop()
@@ -181,16 +180,14 @@ class FocusAccessibilityService : AccessibilityService() {
                     val pkgChanged = windowState.observeState(winId, eventPkg, nowUptime)
                     if (pkgChanged) {
                         endEpisode()
-                        currentActivity = ""
-                    }
-                    if (eventPkg != currentPackage || (winId >= 0 && winId != currentWindow)) {
-                        currentActivity = ""
                     }
                     currentPackage = eventPkg
                     if (winId >= 0) currentWindow = winId
                     val cls = event.className?.toString().orEmpty()
-                    if (cls.lowercase(Locale.ROOT).endsWith("activity")) {
-                        currentActivity = cls
+                    if (isRealActivityClass(cls)) {
+                        // Remember each app's top Activity across Focus redirects so warm re-entry
+                        // to e.g. Bilibili StoryVideoActivity still matches immediately!
+                        lastActivityByPackage[eventPkg] = cls
                     }
                     if (!isExcluded(eventPkg)) {
                         pendingHintPackage = eventPkg
@@ -302,7 +299,7 @@ class FocusAccessibilityService : AccessibilityService() {
             windowState.clear()
             currentPackage = ""
             currentWindow = -1
-            currentActivity = ""
+            lastActivityByPackage.clear()
             pendingHintPackage = ""
             pendingHintAtUptime = 0L
         }
@@ -458,7 +455,7 @@ class FocusAccessibilityService : AccessibilityService() {
             windowState.clear()
             currentPackage = ""
             currentWindow = -1
-            currentActivity = ""
+            lastActivityByPackage.clear()
             pendingHintPackage = ""
             pendingHintAtUptime = 0L
             return
@@ -612,19 +609,25 @@ class FocusAccessibilityService : AccessibilityService() {
                     if (GuardRules.isBilibili(pkg)) {
                         val page = BiliPageSignals()
                         if (ownRoot) collectBiliSignals(root!!, page, 0)
-                        val cls = if (pkg == currentPackage && (windowId < 0 || windowId == currentWindow)) {
-                            currentActivity.lowercase(Locale.ROOT)
-                        } else {
-                            ""
+                        // If main bottom nav tabs ("首页"/"动态"/"我的") are visible, Bilibili is on MainActivity,
+                        // so clear any stale StoryVideoActivity remembered from before.
+                        if (page.isMainBottomNavVisible()) {
+                            val remembered = lastActivityByPackage[pkg].orEmpty()
+                            if (GuardRules.isBiliShortActivity(remembered)) {
+                                lastActivityByPackage[pkg] = "tv.danmaku.bili.MainActivityV2"
+                            }
                         }
+                        val cls = lastActivityByPackage[pkg].orEmpty().lowercase(Locale.ROOT)
                         val isShort = GuardRules.isBiliShortActivity(cls) || page.shortPage
                         val isSearch = cls.contains("searchactivity") || page.search
-                        val isVideo = cls.contains("videodetail") || cls.contains("videoplayer") || page.video
+                        val isVideo = GuardRules.isBiliVideoActivity(cls) || page.video
+                        val isRecommend = page.recommend ||
+                            (page.isMainBottomNavVisible() && page.selectedRecommendTab)
                         val kw = state.timer.activeTaskKeywords.ifBlank { rule.biliKeywords }
                         val courses = state.timer.activeTaskCourses.ifBlank { rule.biliCourses }
                         GuardRules.evaluateBilibili(
                             shortPage = isShort,
-                            recommend = page.recommend,
+                            recommend = isRecommend,
                             comment = page.comment,
                             search = isSearch,
                             video = isVideo,
@@ -644,10 +647,13 @@ class FocusAccessibilityService : AccessibilityService() {
                 }
             }
 
+            val actTag = lastActivityByPackage[pkg].orEmpty().substringAfterLast('.').let {
+                if (it.isNotEmpty()) " [$it]" else ""
+            }
             if (reason == null) {
-                decision("$pkg · ${rule.scope.label}" + if (ownRoot) " · 页面未命中" else " · 无可用页面节点")
+                decision("$pkg$actTag · ${rule.scope.label}" + if (ownRoot) " · 页面未命中" else " · 无可用页面节点")
             } else {
-                decision("$pkg · $source · 命中 ${rule.scope.label} / ${action.label}")
+                decision("$pkg$actTag · $source · 命中 $reason / ${action.label}")
             }
         } finally {
             safeRecycle(root)
@@ -670,10 +676,12 @@ class FocusAccessibilityService : AccessibilityService() {
         }
 
         val key = "$pkg/$matchedReason/${action.id}"
-        val isExit = action == GuardAction.OPEN_FOCUS || action == GuardAction.EXIT_HOME || action == GuardAction.BACK
+        val isRedirect = action == GuardAction.OPEN_FOCUS || action == GuardAction.EXIT_HOME
+        val isExit = isRedirect || action == GuardAction.BACK
         val nowElapsed = SystemClock.elapsedRealtime()
         if ((!key.equals(lastActionKey) || (isExit && nowElapsed - lastActionElapsedMs >= EXIT_RETRY_COOLDOWN_MS)) &&
-            (action != GuardAction.BACK || windowState.requestBack(nowElapsed))
+            (action != GuardAction.BACK || windowState.requestBack(nowElapsed)) &&
+            (!isRedirect || windowState.requestRedirect(nowElapsed))
         ) {
             lastActionKey = key
             lastActionElapsedMs = nowElapsed
@@ -818,23 +826,53 @@ class FocusAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun isRealActivityClass(cls: String): Boolean {
+        if (cls.isEmpty()) return false
+        val lower = cls.lowercase(Locale.ROOT)
+        if (lower.startsWith("android.widget.") || lower.startsWith("android.view.") || lower.startsWith("androidx.")) {
+            return false
+        }
+        return lower.endsWith("activity") || lower.contains("activityv") || lower.contains("activity$")
+    }
+
     private class BiliPageSignals {
         var shortPage = false
         var search = false
         var video = false
         var recommend = false
         var comment = false
+        var hasHomeTab = false
+        var hasDynamicTab = false
+        var hasMineTab = false
+        var selectedRecommendTab = false
         var nodes = 0
         var title = ""
         var ids = ""
+
+        fun isMainBottomNavVisible(): Boolean =
+            (if (hasHomeTab) 1 else 0) + (if (hasDynamicTab) 1 else 0) + (if (hasMineTab) 1 else 0) >= 2
     }
 
     private fun collectBiliSignals(node: AccessibilityNodeInfo, page: BiliPageSignals, depth: Int) {
-        if (depth > 25 || page.nodes++ >= 350 || !node.isVisibleToUser || node.isPassword || node.isEditable) {
+        if (depth > 30 || page.nodes++ >= 700 || !node.isVisibleToUser || node.isPassword || node.isEditable) {
             return
         }
         val rawId = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
         val suffix = rawId.substringAfterLast('/')
+        val textStr = node.text?.toString()?.trim().orEmpty()
+        val descStr = node.contentDescription?.toString()?.trim().orEmpty()
+        val label = textStr.ifEmpty { descStr }
+
+        if (label == "首页") page.hasHomeTab = true
+        if (label == "动态") page.hasDynamicTab = true
+        if (label == "我的") page.hasMineTab = true
+        if (node.isSelected && (label == "推荐" || label == "热门")) {
+            page.selectedRecommendTab = true
+        }
+        if (node.isSelected && label == "评论") {
+            page.comment = true
+        }
+
         page.shortPage = page.shortPage ||
             GuardRules.isBiliShortView(suffix, node.isSelected, node.text, node.contentDescription)
         page.search = page.search || SEARCH_ID_REGEX.matches(suffix)
@@ -853,7 +891,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
         val count = node.childCount
         for (i in 0 until count) {
-            if (page.nodes >= 350) break
+            if (page.nodes >= 700) break
             val child = node.getChild(i) ?: continue
             try {
                 collectBiliSignals(child, page, depth + 1)
@@ -926,8 +964,8 @@ class FocusAccessibilityService : AccessibilityService() {
         private const val EXIT_RETRY_COOLDOWN_MS = 1500L
 
         private val SEARCH_ID_REGEX = Regex("search_(root|result_container|result_list|result_recycler)")
-        private val RECOMMEND_ID_REGEX = Regex("(recommend|home_recommend|feed)_(root|container|recycler|list)")
-        private val COMMENT_ID_REGEX = Regex("(comment|reply)_(root|dialog|panel|sheet)")
+        private val RECOMMEND_ID_REGEX = Regex("(recommend|home_recommend|feed|pegasus)_(root|container|recycler|list|feed)")
+        private val COMMENT_ID_REGEX = Regex("(comment|reply)_(root|dialog|panel|sheet|list|recycler|container)")
         private val VIDEO_TITLE_ID_REGEX = Regex("(video|archive|player|ugc|detail|video_detail)_title")
         private val VIDEO_BVID_REGEX = Regex("(video|archive|player|ugc|detail)_(bvid|bv_id|id)")
         private val VIDEO_ROOT_REGEX = Regex("(video_detail|video_player|player)_(root|container|view)")

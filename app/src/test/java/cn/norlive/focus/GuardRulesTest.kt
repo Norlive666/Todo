@@ -49,9 +49,15 @@ class GuardRulesTest {
     @Test
     fun shortVideoActivityAndViewDetection() {
         assertTrue(GuardRules.isBiliShortActivity("com.bilibili.story.StoryPlayerActivity"))
+        assertTrue(GuardRules.isBiliShortActivity("com.bilibili.video.story.StoryVideoActivity"))
+        assertTrue(GuardRules.isBiliShortActivity("com.bilibili.video.story.StoryTransparentActivity"))
         assertTrue(GuardRules.isBiliShortActivity("com.bilibili.vertical_video.PlayerActivity"))
         assertFalse(GuardRules.isBiliShortActivity("tv.danmaku.bili.ui.HistoryActivity"))
+        assertTrue(GuardRules.isBiliVideoActivity("com.bilibili.ship.theseus.detail.UnitedBizDetailsActivity"))
+        assertTrue(GuardRules.isBiliVideoActivity("com.bilibili.video.videodetail.VideoDetailsActivity"))
         assertTrue(GuardRules.isBiliShortView("story_video_view_pager", false, null, null))
+        assertTrue(GuardRules.isBiliShortView("story_ctrl_router", false, null, null))
+        assertTrue(GuardRules.isBiliShortView("vertical_container", false, null, null))
         assertTrue(GuardRules.isBiliShortView("tab_short", true, null, "竖屏短视频"))
         assertFalse(GuardRules.isBiliShortView("story_card", false, "短视频", null))
         assertFalse(GuardRules.isBiliShortView("tab_short", false, "短视频", null))

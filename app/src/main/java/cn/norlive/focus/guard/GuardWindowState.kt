@@ -15,6 +15,7 @@ class GuardWindowState {
     private var foregroundWindow = -1
     private var foregroundPackage = ""
     private var nextBackAt = 0L
+    private var nextRedirectAt = 0L
 
     /** Records a TYPE_WINDOW_STATE_CHANGED observation. Returns true if the foreground package changed. */
     fun observeState(windowId: Int, pkg: String, nowUptimeMs: Long): Boolean {
@@ -108,6 +109,13 @@ class GuardWindowState {
         return true
     }
 
+    /** Prevents duplicate Focus/Home redirects within a single transition animation. */
+    fun requestRedirect(nowElapsedMs: Long): Boolean {
+        if (nowElapsedMs < nextRedirectAt) return false
+        nextRedirectAt = nowElapsedMs + REDIRECT_DEBOUNCE_MS
+        return true
+    }
+
     fun clear() {
         packages.clear()
         latestWindow = -1
@@ -122,5 +130,6 @@ class GuardWindowState {
         private const val MAX_CACHED_WINDOWS = 24
         private const val RECENT_EVENT_WINDOW_MS = 2000L
         private const val BACK_COOLDOWN_MS = 2000L
+        private const val REDIRECT_DEBOUNCE_MS = 1000L
     }
 }

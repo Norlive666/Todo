@@ -68,5 +68,9 @@ class GuardWindowStateTest {
         assertFalse(windows.requestBack(550))
         assertFalse(windows.requestBack(2099))
         assertTrue(windows.requestBack(2100))
+
+        assertTrue(windows.requestRedirect(100))
+        assertFalse(windows.requestRedirect(500))
+        assertTrue(windows.requestRedirect(1100))
     }
 }

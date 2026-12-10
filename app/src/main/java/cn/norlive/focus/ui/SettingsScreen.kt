@@ -202,7 +202,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                text = "Focus 专注 · 2.0.1（原生架构重构版）",
+                text = "Focus 专注 · 2.0.2（原生架构重构版）",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),
