@@ -16,8 +16,6 @@ import cn.norlive.focus.MainActivity
 import cn.norlive.focus.R
 import cn.norlive.focus.data.FocusStore
 import cn.norlive.focus.data.TimerMode
-import cn.norlive.focus.guard.AccessibilityHelper
-import cn.norlive.focus.guard.FocusAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,14 +27,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Native Foreground Service that drives the Pomodoro countdown and keeps the process
- * high-priority while a focus session is active (inspired by Reef's FocusModeService
- * and Mindful's FocusSessionService).
- *
- * Key improvements over Focus 1.x:
- * - Returns START_STICKY so Android automatically restarts the service if reclaimed.
- * - Never kills or stops supervision in onTaskRemoved() when Focus is swiped in Recents.
- * - Updates the live countdown every second natively and completes reliably even in background.
+ * Native Foreground Service that drives the Pomodoro countdown cleanly in the background.
  */
 class FocusSessionService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -67,11 +58,6 @@ class FocusSessionService : Service() {
             }
         }
 
-        // If user granted optional WRITE_SECURE_SETTINGS and supervision is enabled, ensure A11y is alive.
-        if (FocusStore.isSupervisionActive(this) && !AccessibilityHelper.isServiceConnected()) {
-            AccessibilityHelper.tryAutoRestoreAccessibility(this)
-        }
-
         promoteOrUpdateForeground()
         ensureTickerRunning()
         return START_STICKY
@@ -87,7 +73,6 @@ class FocusSessionService : Service() {
             }
             ServiceCompat.startForeground(this, TimerAlertHelper.NOTIF_ID_SESSION, notification, type)
             inForeground = true
-            FocusStore.addDiagnostic(this, "番茄前台服务已启动")
         } else {
             val nm = getSystemService(NotificationManager::class.java)
             try {
@@ -101,7 +86,6 @@ class FocusSessionService : Service() {
     private fun ensureTickerRunning() {
         if (tickJob?.isActive == true) return
         tickJob = serviceScope.launch {
-            var tickCounter = 0
             while (isActive) {
                 val state = FocusStore.state.value
                 val timer = state.timer
@@ -117,13 +101,6 @@ class FocusSessionService : Service() {
                         break
                     }
                 }
-                if (tickCounter % 2 == 0 &&
-                    FocusStore.isSupervisionActive(this@FocusSessionService, now) &&
-                    AccessibilityHelper.isScreenInteractiveAndUnlocked(this@FocusSessionService)
-                ) {
-                    FocusAccessibilityService.requestHeartbeatCheck()
-                }
-                tickCounter++
                 promoteOrUpdateForeground()
                 delay(1000L)
             }
@@ -131,35 +108,20 @@ class FocusSessionService : Service() {
     }
 
     private fun buildOngoingNotification(): Notification {
-        val state = FocusStore.state.value
-        val timer = state.timer
+        val timer = FocusStore.state.value.timer
         val remaining = timer.liveRemainingSeconds()
         val formatted = formatClock(remaining)
-        val supervisionOn = FocusStore.isSupervisionActive(this) && AccessibilityHelper.isServiceConnected()
 
         val title = when (timer.mode) {
-            TimerMode.FOCUS -> if (supervisionOn) "专注监督中 · $formatted" else "专注中 · $formatted"
+            TimerMode.FOCUS -> "专注中 · $formatted"
             TimerMode.SHORT_BREAK -> "短休息中 · $formatted"
             TimerMode.LONG_BREAK -> "长休息中 · $formatted"
         }
 
-        val subtitle = buildString {
-            if (timer.activeTaskName.isNotBlank() && timer.mode == TimerMode.FOCUS) {
-                append(timer.activeTaskName)
-            } else {
-                append(if (timer.mode == TimerMode.FOCUS) "自由专注" else "放松片刻")
-            }
-            if (timer.mode == TimerMode.FOCUS && state.guard.enabled && state.guard.hasEnabledRule()) {
-                append(" · ")
-                append(
-                    when {
-                        !AccessibilityHelper.isAuthorized(this@FocusSessionService) -> "无障碍未授权"
-                        !AccessibilityHelper.isServiceConnected() -> "无障碍未连接"
-                        timer.endTimeMillis == timer.supervisionStoppedForEnd -> "本轮监督已停"
-                        else -> "页面监督已开启"
-                    }
-                )
-            }
+        val subtitle = if (timer.activeTaskName.isNotBlank() && timer.mode == TimerMode.FOCUS) {
+            timer.activeTaskName
+        } else {
+            if (timer.mode == TimerMode.FOCUS) "自由专注 · 点击返回番茄钟" else "放松片刻 · 点击返回番茄钟"
         }
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -180,7 +142,7 @@ class FocusSessionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(this, TimerAlertHelper.CHANNEL_SESSION)
+        return NotificationCompat.Builder(this, TimerAlertHelper.CHANNEL_SESSION)
             .setSmallIcon(R.drawable.ic_focus_notif)
             .setContentTitle(title)
             .setContentText(subtitle)
@@ -192,34 +154,7 @@ class FocusSessionService : Service() {
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "暂停计时", pauseIntent)
-
-        if (timer.mode == TimerMode.FOCUS && state.guard.enabled && state.guard.hasEnabledRule()) {
-            if (timer.isFocusSupervisionWindowActive()) {
-                val stopGuardIntent = PendingIntent.getBroadcast(
-                    this,
-                    7502,
-                    Intent(this, TimerAlarmReceiver::class.java).setAction(TimerAlarmReceiver.ACTION_STOP_SUPERVISION),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                builder.addAction(0, "停止监督", stopGuardIntent)
-            } else {
-                val resumeGuardIntent = PendingIntent.getBroadcast(
-                    this,
-                    7503,
-                    Intent(this, TimerAlarmReceiver::class.java).setAction(TimerAlarmReceiver.ACTION_RESUME_SUPERVISION),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                builder.addAction(0, "恢复监督", resumeGuardIntent)
-            }
-        }
-
-        return builder.build()
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        // Like Reef, Mindful, and GKD: do NOT stop focus or supervision when swiped from Recents.
-        FocusStore.addDiagnostic(this, "应用卡片已从最近任务移除，前台计时与监督保持运行")
-        super.onTaskRemoved(rootIntent)
+            .build()
     }
 
     private fun stopSelfCleanly() {
@@ -262,8 +197,8 @@ class FocusSessionService : Service() {
             val intent = Intent(appCtx, FocusSessionService::class.java)
             try {
                 ContextCompat.startForegroundService(appCtx, intent)
-            } catch (e: RuntimeException) {
-                FocusStore.addDiagnostic(appCtx, "前台服务启动失败 · ${e.javaClass.simpleName}")
+            } catch (_: RuntimeException) {
+                // AlarmManager backup still guarantees completion
             }
         }
 

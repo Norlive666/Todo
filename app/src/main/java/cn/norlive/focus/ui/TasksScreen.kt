@@ -43,7 +43,7 @@ fun TasksScreen(
     state: AppState,
     onSelectTask: (String?) -> Unit,
     onToggleDone: (String, Boolean) -> Unit,
-    onSaveTask: (id: String?, name: String, est: Int, keywords: String, courses: String) -> Unit,
+    onSaveTask: (id: String?, name: String, est: Int) -> Unit,
     onDeleteTask: (String) -> Unit
 ) {
     var editingTask by remember { mutableStateOf<FocusTask?>(null) }
@@ -62,7 +62,7 @@ fun TasksScreen(
             Spacer(Modifier.height(8.dp))
             Text("任务管理", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(
-                "选择任务后开始专注，可为每个任务配置专属 B 站课程白名单",
+                "选择任务后即可关联番茄钟并统计完成进度",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -153,8 +153,8 @@ fun TasksScreen(
         TaskEditorDialog(
             initial = null,
             onDismiss = { showCreateDialog = false },
-            onSave = { name, est, kw, courses ->
-                onSaveTask(null, name, est, kw, courses)
+            onSave = { name, est ->
+                onSaveTask(null, name, est)
                 showCreateDialog = false
             },
             onDelete = null
@@ -165,8 +165,8 @@ fun TasksScreen(
         TaskEditorDialog(
             initial = current,
             onDismiss = { editingTask = null },
-            onSave = { name, est, kw, courses ->
-                onSaveTask(current.id, name, est, kw, courses)
+            onSave = { name, est ->
+                onSaveTask(current.id, name, est)
                 editingTask = null
             },
             onDelete = {
@@ -181,13 +181,11 @@ fun TasksScreen(
 fun TaskEditorDialog(
     initial: FocusTask?,
     onDismiss: () -> Unit,
-    onSave: (name: String, est: Int, keywords: String, courses: String) -> Unit,
+    onSave: (name: String, est: Int) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
     var estText by remember(initial) { mutableStateOf((initial?.estimatedPomodoros ?: 1).toString()) }
-    var keywords by remember(initial) { mutableStateOf(initial?.keywords.orEmpty()) }
-    var courses by remember(initial) { mutableStateOf(initial?.courses.orEmpty()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -209,22 +207,6 @@ fun TaskEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = keywords,
-                    onValueChange = { keywords = it },
-                    label = { Text("学习关键词（可选，覆盖 B 站规则）") },
-                    placeholder = { Text("如：高数、STM32、操作系统") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = courses,
-                    onValueChange = { courses = it },
-                    label = { Text("课程白名单标题或 BV 号（可选）") },
-                    placeholder = { Text("如：BV1xxxxxxxxx") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         },
         confirmButton = {
@@ -238,7 +220,7 @@ fun TaskEditorDialog(
                     onClick = {
                         val trimmed = name.trim()
                         if (trimmed.isNotEmpty()) {
-                            onSave(trimmed, (estText.toIntOrNull() ?: 1).coerceIn(1, 99), keywords, courses)
+                            onSave(trimmed, (estText.toIntOrNull() ?: 1).coerceIn(1, 99))
                         }
                     }
                 ) {

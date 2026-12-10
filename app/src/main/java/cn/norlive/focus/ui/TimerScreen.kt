@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,15 +55,10 @@ import java.util.Locale
 fun TimerScreen(
     state: AppState,
     nowMillis: Long,
-    guardStatus: String,
-    redirectNotice: String?,
     notificationsEnabled: Boolean,
-    onDismissRedirectNotice: () -> Unit,
     onSwitchMode: (TimerMode) -> Unit,
     onToggleStartPause: () -> Unit,
     onReset: () -> Unit,
-    onResumeGuard: () -> Unit,
-    onOpenSupervision: () -> Unit,
     onOpenNotifications: () -> Unit,
     onSelectTask: (String?) -> Unit,
     onToggleTaskDone: (String, Boolean) -> Unit,
@@ -122,34 +115,6 @@ fun TimerScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold
                     )
-                }
-            }
-        }
-
-        if (!redirectNotice.isNullOrBlank()) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = redirectNotice,
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        TextButton(onClick = onDismissRedirectNotice) {
-                            Text("知道了")
-                        }
-                    }
                 }
             }
         }
@@ -271,62 +236,7 @@ fun TimerScreen(
                             onClick = onOpenNotifications,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("开启通知权限以显示倒计时与保活状态")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (state.guard.enabled) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenSupervision)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shield,
-                                contentDescription = null,
-                                tint = if (guardStatus == "监督中") {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "页面监督",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = guardStatus,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (guardStatus == "本轮监督已手动停止") {
-                            FilledTonalButton(onClick = onResumeGuard) {
-                                Text("恢复")
-                            }
-                        } else {
-                            TextButton(onClick = onOpenSupervision) {
-                                Text("查看")
-                            }
+                            Text("开启通知权限以显示倒计时状态")
                         }
                     }
                 }

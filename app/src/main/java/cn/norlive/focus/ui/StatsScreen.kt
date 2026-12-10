@@ -30,23 +30,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cn.norlive.focus.data.AppState
 import cn.norlive.focus.data.FocusStore
-import cn.norlive.focus.data.GuardAction
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 @Composable
-fun StatsScreen(
-    state: AppState,
-    appLabelResolver: (String) -> String
-) {
+fun StatsScreen(state: AppState) {
     var periodDays by remember { mutableIntStateOf(7) } // 1 = today, 7 = week, 30 = month
     val since = FocusStore.startOfDaysAgo(periodDays - 1)
     val filteredRecords = state.records.filter { it.endMillis >= since }
-    val filteredLogs = state.distractionLogs.filter { it.startMillis >= since }
     val totalSeconds = filteredRecords.sumOf { it.durationSeconds }
-    val distractionSeconds = filteredLogs.sumOf { it.seconds }
 
     val dayKeyFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.CHINA) }
     val dateTimeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
@@ -158,24 +152,6 @@ fun StatsScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                StatMetricCard(
-                    title = "检测到分心",
-                    value = "${filteredLogs.size} 次",
-                    modifier = Modifier.weight(1f)
-                )
-                StatMetricCard(
-                    title = "分心停留",
-                    value = "$distractionSeconds 秒",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        item {
             Text("专注记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
 
@@ -195,7 +171,7 @@ fun StatsScreen(
                 }
             }
         } else {
-            items(filteredRecords.asReversed().take(30)) { rec ->
+            items(filteredRecords.asReversed().take(50)) { rec ->
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -220,40 +196,6 @@ fun StatsScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                    }
-                }
-            }
-        }
-
-        if (filteredLogs.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(4.dp))
-                Text("分心记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            }
-            items(filteredLogs.asReversed().take(30)) { log ->
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "${appLabelResolver(log.packageName)} · ${log.reason}",
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                "${dateTimeFmt.format(Date(log.startMillis))} · ${GuardAction.fromId(log.actionId).label}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text("${log.seconds} 秒", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

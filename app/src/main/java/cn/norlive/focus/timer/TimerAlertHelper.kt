@@ -4,16 +4,19 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import cn.norlive.focus.MainActivity
 import cn.norlive.focus.R
@@ -21,21 +24,13 @@ import cn.norlive.focus.data.TimerSettings
 
 /**
  * Reliable Pomodoro completion notifications, sound, and hardware alarm-usage vibration.
- *
- * Key fix over Focus 1.x:
- * - Never early-returns after posting the notification before calling vibrate().
- * - Always drives vibration directly via VibratorManager/Vibrator with USAGE_ALARM + WakeLock
- *   and disables channel-level vibration on the finished channel so system notification vibration
- *   cannot cancel our custom 3-pulse waveform.
  */
 object TimerAlertHelper {
     const val CHANNEL_SESSION = "focus_session_ongoing"
     const val CHANNEL_FINISHED = "focus_finished_v2"
-    const val CHANNEL_GUARD_ALERT = "focus_guard_alerts_v2"
 
     const val NOTIF_ID_SESSION = 75
     const val NOTIF_ID_FINISHED = 43
-    const val NOTIF_ID_GUARD = 74
 
     private val FINISH_VIBRATION_TIMINGS = longArrayOf(0L, 450L, 180L, 450L, 180L, 650L)
     private val FINISH_VIBRATION_AMPLITUDES = intArrayOf(0, 255, 0, 255, 0, 255)
@@ -45,7 +40,7 @@ object TimerAlertHelper {
 
         val sessionChannel = NotificationChannel(
             CHANNEL_SESSION,
-            "番茄钟与专注监督运行状态",
+            "番茄钟倒计时",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             setShowBadge(false)
@@ -53,7 +48,7 @@ object TimerAlertHelper {
             setSound(null, null)
         }
 
-        // Direct Vibrator handles vibration with USAGE_ALARM so it works reliably on HyperOS/MIUI.
+        // Direct Vibrator drives vibration with USAGE_ALARM so notification channel vibration cannot cancel it.
         val finishedChannel = NotificationChannel(
             CHANNEL_FINISHED,
             "番茄钟结束提醒",
@@ -63,22 +58,54 @@ object TimerAlertHelper {
             setSound(null, null)
         }
 
-        val guardChannel = NotificationChannel(
-            CHANNEL_GUARD_ALERT,
-            "专注监督分心提醒",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            enableVibration(true)
-        }
-
         nm.createNotificationChannel(sessionChannel)
         nm.createNotificationChannel(finishedChannel)
-        nm.createNotificationChannel(guardChannel)
     }
 
     fun areNotificationsEnabled(context: Context): Boolean {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         return nm.areNotificationsEnabled()
+    }
+
+    fun openNotificationSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            openAppDetails(context)
+        }
+    }
+
+    fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        try {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            openAppDetails(context)
+        }
+    }
+
+    private fun openAppDetails(context: Context) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            // Ignore if unavailable
+        }
     }
 
     fun notifyTimerFinished(context: Context, wasFocus: Boolean, settings: TimerSettings) {
@@ -203,43 +230,6 @@ object TimerAlertHelper {
             nm.notify(NOTIF_ID_FINISHED, notification)
         } catch (_: SecurityException) {
             // POST_NOTIFICATIONS not granted
-        }
-    }
-
-    fun postGuardAlertNotification(context: Context, appLabel: String, reason: String): Boolean {
-        createChannels(context)
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
-        if (!nm.areNotificationsEnabled()) return false
-        val channel = nm.getNotificationChannel(CHANNEL_GUARD_ALERT)
-        if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
-
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            action = MainActivity.ACTION_OPEN_TIMER
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val tapIntent = PendingIntent.getActivity(
-            context,
-            NOTIF_ID_GUARD,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_GUARD_ALERT)
-            .setSmallIcon(R.drawable.ic_focus_notif)
-            .setContentTitle("现在是专注时间")
-            .setContentText("$appLabel · $reason")
-            .setContentIntent(tapIntent)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(false)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(Notification.CATEGORY_REMINDER)
-            .build()
-
-        return try {
-            nm.notify(NOTIF_ID_GUARD, notification)
-            true
-        } catch (_: SecurityException) {
-            false
         }
     }
 }

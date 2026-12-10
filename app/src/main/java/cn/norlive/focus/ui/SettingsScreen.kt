@@ -46,8 +46,7 @@ fun SettingsScreen(
     onTestVibration: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
-    onExportFocusCsv: () -> Unit,
-    onExportGuardCsv: () -> Unit
+    onExportFocusCsv: () -> Unit
 ) {
     val s = state.settings
     val locked = state.timer.isStarted
@@ -182,7 +181,7 @@ fun SettingsScreen(
                 ) {
                     Text("数据导出（CSV）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "当前共 ${state.records.size} 条专注记录 · ${state.distractionLogs.size} 条监督记录",
+                        "当前共 ${state.records.size} 条专注记录，支持导出为 CSV 表格文件",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -191,18 +190,13 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = state.records.isNotEmpty()
                     ) { Text("导出专注统计 CSV") }
-                    OutlinedButton(
-                        onClick = onExportGuardCsv,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = state.distractionLogs.isNotEmpty()
-                    ) { Text("导出监督分心 CSV") }
                 }
             }
         }
 
         item {
             Text(
-                text = "Focus 专注 · 2.0.2（原生架构重构版）",
+                text = "Focus 专注 · 2.1.0",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),

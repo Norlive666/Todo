@@ -2,7 +2,6 @@ package cn.norlive.focus.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import cn.norlive.focus.guard.FocusAccessibilityService
 import cn.norlive.focus.timer.FocusSessionService
 import cn.norlive.focus.timer.TimerAlarmReceiver
 import cn.norlive.focus.timer.TimerAlertHelper
@@ -19,18 +18,11 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Single native source of truth for Focus 2.0.
- * Shared directly between Compose UI, FocusSessionService, FocusAccessibilityService,
- * TimerAlarmReceiver, and BootReceiver without any WebView/JS bridge desync.
+ * Single native source of truth for Focus (Pomodoro timer, tasks, statistics, and settings).
  */
 object FocusStore {
     private const val PREF_NAME = "focus_v2_store"
     private const val KEY_STATE = "app_state_json"
-    private const val KEY_DIAGNOSTICS = "diagnostics_json"
-    private const val KEY_LOGS = "distraction_logs_json"
-    private const val KEY_LAST_REPORTED_EXIT = "last_reported_exit"
-    private const val MAX_DIAGNOSTICS = 80
-    private const val MAX_DISTRACTION_LOGS = 500
     private const val MAX_FOCUS_RECORDS = 1000
 
     private val lock = Any()
@@ -52,24 +44,6 @@ object FocusStore {
         }
     }
 
-    fun isSupervisionActive(context: Context, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        init(context)
-        val current = _state.value
-        return current.guard.enabled &&
-            current.guard.hasEnabledRule() &&
-            current.timer.isFocusSupervisionWindowActive(nowMillis)
-    }
-
-    fun getLastReportedExit(context: Context): Long {
-        init(context)
-        return prefs.getLong(KEY_LAST_REPORTED_EXIT, 0L)
-    }
-
-    fun setLastReportedExit(context: Context, timestamp: Long) {
-        init(context)
-        prefs.edit().putLong(KEY_LAST_REPORTED_EXIT, timestamp).apply()
-    }
-
     fun updateSettings(context: Context, transform: (TimerSettings) -> TimerSettings) {
         init(context)
         synchronized(lock) {
@@ -80,8 +54,7 @@ object FocusStore {
                 val dur = nextSettings.durationSeconds(prev.timer.mode)
                 nextTimer = prev.timer.copy(remainingSeconds = dur, totalSeconds = dur)
             }
-            val next = prev.copy(settings = nextSettings, timer = nextTimer)
-            commitState(next)
+            commitState(prev.copy(settings = nextSettings, timer = nextTimer))
         }
         FocusSessionService.sync(context)
     }
@@ -90,8 +63,7 @@ object FocusStore {
         init(context)
         synchronized(lock) {
             val prev = _state.value
-            val next = prev.copy(selectedTaskId = taskId)
-            commitState(next)
+            commitState(prev.copy(selectedTaskId = taskId))
         }
     }
 
@@ -99,9 +71,7 @@ object FocusStore {
         context: Context,
         id: String?,
         name: String,
-        estimatedPomodoros: Int,
-        keywords: String,
-        courses: String
+        estimatedPomodoros: Int
     ) {
         init(context)
         val trimmed = name.trim()
@@ -116,9 +86,7 @@ object FocusStore {
                     id = UUID.randomUUID().toString().take(12),
                     name = trimmed,
                     estimatedPomodoros = est,
-                    done = false,
-                    keywords = keywords.trim(),
-                    courses = courses.trim()
+                    done = false
                 )
                 list.add(created)
                 if (selected == null) selected = created.id
@@ -127,9 +95,7 @@ object FocusStore {
                 if (idx >= 0) {
                     list[idx] = list[idx].copy(
                         name = trimmed,
-                        estimatedPomodoros = est,
-                        keywords = keywords.trim(),
-                        courses = courses.trim()
+                        estimatedPomodoros = est
                     )
                 }
             }
@@ -171,7 +137,6 @@ object FocusStore {
         }
         TimerAlarmReceiver.cancelAlarm(context)
         FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
     }
 
     fun startTimer(context: Context) {
@@ -193,17 +158,13 @@ object FocusStore {
                 endTimeMillis = endMillis,
                 startedAtMillis = if (prev.timer.isStarted) prev.timer.startedAtMillis else now,
                 activeTaskId = chosenTask?.id ?: prev.timer.activeTaskId,
-                activeTaskName = chosenTask?.name ?: prev.timer.activeTaskName,
-                activeTaskKeywords = chosenTask?.keywords ?: prev.timer.activeTaskKeywords,
-                activeTaskCourses = chosenTask?.courses ?: prev.timer.activeTaskCourses,
-                supervisionStoppedForEnd = 0L
+                activeTaskName = chosenTask?.name ?: prev.timer.activeTaskName
             )
             commitState(prev.copy(timer = nextTimer))
         }
         TimerAlertHelper.createChannels(context)
         TimerAlarmReceiver.scheduleAlarm(context, endMillis)
         FocusSessionService.startOrUpdate(context)
-        FocusAccessibilityService.notifyStateChanged()
     }
 
     fun pauseTimer(context: Context) {
@@ -214,14 +175,12 @@ object FocusStore {
             val left = prev.timer.liveRemainingSeconds()
             val nextTimer = prev.timer.copy(
                 remainingSeconds = left.coerceAtLeast(1),
-                endTimeMillis = 0L,
-                supervisionStoppedForEnd = 0L
+                endTimeMillis = 0L
             )
             commitState(prev.copy(timer = nextTimer))
         }
         TimerAlarmReceiver.cancelAlarm(context)
         FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
     }
 
     fun resetTimer(context: Context) {
@@ -238,44 +197,6 @@ object FocusStore {
         }
         TimerAlarmReceiver.cancelAlarm(context)
         FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
-    }
-
-    fun stopSupervisionForCurrentRound(context: Context) {
-        init(context)
-        var changed = false
-        synchronized(lock) {
-            val prev = _state.value
-            val end = prev.timer.endTimeMillis
-            if (prev.timer.isFocusSupervisionWindowActive()) {
-                val nextTimer = prev.timer.copy(supervisionStoppedForEnd = end)
-                commitState(prev.copy(timer = nextTimer))
-                changed = true
-            }
-        }
-        if (changed) {
-            addDiagnostic(context, "已手动停止本轮监督，番茄计时继续")
-            FocusSessionService.sync(context)
-            FocusAccessibilityService.notifyStateChanged()
-        }
-    }
-
-    fun resumeSupervisionForCurrentRound(context: Context) {
-        init(context)
-        var changed = false
-        synchronized(lock) {
-            val prev = _state.value
-            if (prev.timer.isRunning && prev.timer.mode == TimerMode.FOCUS && prev.timer.supervisionStoppedForEnd != 0L) {
-                val nextTimer = prev.timer.copy(supervisionStoppedForEnd = 0L)
-                commitState(prev.copy(timer = nextTimer))
-                changed = true
-            }
-        }
-        if (changed) {
-            addDiagnostic(context, "已恢复本轮专注监督")
-            FocusSessionService.sync(context)
-            FocusAccessibilityService.notifyStateChanged()
-        }
     }
 
     /**
@@ -334,10 +255,7 @@ object FocusStore {
                     endTimeMillis = autoStartedEnd,
                     startedAtMillis = now,
                     activeTaskId = if (nextMode == TimerMode.FOCUS) chosenTask?.id else null,
-                    activeTaskName = if (nextMode == TimerMode.FOCUS) chosenTask?.name.orEmpty() else "",
-                    activeTaskKeywords = if (nextMode == TimerMode.FOCUS) chosenTask?.keywords.orEmpty() else "",
-                    activeTaskCourses = if (nextMode == TimerMode.FOCUS) chosenTask?.courses.orEmpty() else "",
-                    supervisionStoppedForEnd = 0L
+                    activeTaskName = if (nextMode == TimerMode.FOCUS) chosenTask?.name.orEmpty() else ""
                 )
             } else {
                 TimerSnapshot(
@@ -368,82 +286,7 @@ object FocusStore {
         } else {
             FocusSessionService.sync(context)
         }
-        FocusAccessibilityService.notifyStateChanged()
         return true
-    }
-
-    fun setGuardEnabled(context: Context, enabled: Boolean) {
-        init(context)
-        synchronized(lock) {
-            val prev = _state.value
-            commitState(prev.copy(guard = prev.guard.copy(enabled = enabled)))
-        }
-        FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
-    }
-
-    fun upsertRule(context: Context, rule: AppRule) {
-        init(context)
-        synchronized(lock) {
-            val prev = _state.value
-            val updated = prev.guard.rules.toMutableMap()
-            updated[rule.packageName] = rule
-            commitState(prev.copy(guard = prev.guard.copy(rules = updated)))
-        }
-        FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
-    }
-
-    fun toggleRuleEnabled(context: Context, packageName: String, enabled: Boolean) {
-        init(context)
-        synchronized(lock) {
-            val prev = _state.value
-            val existing = prev.guard.rules[packageName] ?: return
-            val updated = prev.guard.rules.toMutableMap()
-            updated[packageName] = existing.copy(enabled = enabled)
-            commitState(prev.copy(guard = prev.guard.copy(rules = updated)))
-        }
-        FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
-    }
-
-    fun deleteRule(context: Context, packageName: String) {
-        init(context)
-        synchronized(lock) {
-            val prev = _state.value
-            val updated = prev.guard.rules.toMutableMap()
-            updated.remove(packageName)
-            commitState(prev.copy(guard = prev.guard.copy(rules = updated)))
-        }
-        FocusSessionService.sync(context)
-        FocusAccessibilityService.notifyStateChanged()
-    }
-
-    fun upsertDistractionEpisode(context: Context, log: DistractionLog) {
-        init(context)
-        synchronized(lock) {
-            val prev = _state.value
-            val list = prev.distractionLogs.toMutableList()
-            if (list.isNotEmpty() && list.last().startMillis == log.startMillis) {
-                list[list.lastIndex] = log
-            } else {
-                list.add(log)
-            }
-            val trimmed = list.takeLast(MAX_DISTRACTION_LOGS)
-            saveLogsToPrefs(trimmed)
-            _state.value = prev.copy(distractionLogs = trimmed)
-        }
-    }
-
-    fun addDiagnostic(context: Context, message: String) {
-        init(context)
-        synchronized(lock) {
-            val prev = _state.value
-            val entry = DiagnosticEntry(System.currentTimeMillis(), message)
-            val trimmed = (prev.diagnostics + entry).takeLast(MAX_DIAGNOSTICS)
-            saveDiagnosticsToPrefs(trimmed)
-            _state.value = prev.copy(diagnostics = trimmed)
-        }
     }
 
     fun buildFocusCsv(records: List<FocusRecord>): String {
@@ -456,21 +299,6 @@ object FocusStore {
                 .append(csvEscape(fmt.format(Date(r.endMillis)))).append(',')
                 .append(r.durationSeconds).append(',')
                 .append(mins).append("\r\n")
-        }
-        return sb.toString()
-    }
-
-    fun buildDistractionCsv(logs: List<DistractionLog>, labelResolver: (String) -> String): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
-        val sb = StringBuilder("\uFEFF应用名称,应用包名,分心类型,处理方式,首次检测时间,最后检测时间,估算停留（秒）\r\n")
-        for (r in logs) {
-            sb.append(csvEscape(labelResolver(r.packageName))).append(',')
-                .append(csvEscape(r.packageName)).append(',')
-                .append(csvEscape(r.reason)).append(',')
-                .append(csvEscape(GuardAction.fromId(r.actionId).label)).append(',')
-                .append(csvEscape(fmt.format(Date(r.startMillis)))).append(',')
-                .append(csvEscape(fmt.format(Date(r.endMillis)))).append(',')
-                .append(r.seconds).append("\r\n")
         }
         return sb.toString()
     }
@@ -521,9 +349,6 @@ object FocusStore {
                 put("startedAtMillis", state.timer.startedAtMillis)
                 put("activeTaskId", state.timer.activeTaskId ?: JSONObject.NULL)
                 put("activeTaskName", state.timer.activeTaskName)
-                put("activeTaskKeywords", state.timer.activeTaskKeywords)
-                put("activeTaskCourses", state.timer.activeTaskCourses)
-                put("supervisionStoppedForEnd", state.timer.supervisionStoppedForEnd)
             })
             put("cycleCount", state.cycleCount)
             put("selectedTaskId", state.selectedTaskId ?: JSONObject.NULL)
@@ -534,8 +359,6 @@ object FocusStore {
                         put("name", t.name)
                         put("estimatedPomodoros", t.estimatedPomodoros)
                         put("done", t.done)
-                        put("keywords", t.keywords)
-                        put("courses", t.courses)
                     })
                 }
             })
@@ -550,63 +373,12 @@ object FocusStore {
                     })
                 }
             })
-            put("guard", JSONObject().apply {
-                put("enabled", state.guard.enabled)
-                val rulesObj = JSONObject()
-                state.guard.rules.forEach { (pkg, rule) ->
-                    rulesObj.put(pkg, JSONObject().apply {
-                        put("scope", rule.scope.id)
-                        put("action", rule.action.id)
-                        put("enabled", rule.enabled)
-                        put("words", rule.words)
-                        put("biliShort", rule.biliShort)
-                        put("biliRecommend", rule.biliRecommend)
-                        put("biliComments", rule.biliComments)
-                        put("biliAllowSearch", rule.biliAllowSearch)
-                        put("biliRestrictVideo", rule.biliRestrictVideo)
-                        put("biliKeywords", rule.biliKeywords)
-                        put("biliCourses", rule.biliCourses)
-                    })
-                }
-                put("rules", rulesObj)
-            })
         }
         prefs.edit().putString(KEY_STATE, root.toString()).apply()
     }
 
-    private fun saveLogsToPrefs(logs: List<DistractionLog>) {
-        val arr = JSONArray()
-        logs.forEach { r ->
-            arr.put(JSONObject().apply {
-                put("startMillis", r.startMillis)
-                put("endMillis", r.endMillis)
-                put("seconds", r.seconds)
-                put("packageName", r.packageName)
-                put("reason", r.reason)
-                put("actionId", r.actionId)
-            })
-        }
-        prefs.edit().putString(KEY_LOGS, arr.toString()).apply()
-    }
-
-    private fun saveDiagnosticsToPrefs(items: List<DiagnosticEntry>) {
-        val arr = JSONArray()
-        items.forEach { d ->
-            arr.put(JSONObject().apply {
-                put("timeMillis", d.timeMillis)
-                put("message", d.message)
-            })
-        }
-        prefs.edit().putString(KEY_DIAGNOSTICS, arr.toString()).apply()
-    }
-
     private fun loadFromPrefs(): AppState {
-        val logs = loadLogs()
-        val diagnostics = loadDiagnostics()
-        val raw = prefs.getString(KEY_STATE, null) ?: return AppState(
-            distractionLogs = logs,
-            diagnostics = diagnostics
-        )
+        val raw = prefs.getString(KEY_STATE, null) ?: return AppState()
         return try {
             val root = JSONObject(raw)
             val sObj = root.optJSONObject("settings")
@@ -638,10 +410,7 @@ object FocusStore {
                     endTimeMillis = tObj.optLong("endTimeMillis", 0L),
                     startedAtMillis = tObj.optLong("startedAtMillis", 0L),
                     activeTaskId = tObj.optString("activeTaskId", "").ifEmpty { null },
-                    activeTaskName = tObj.optString("activeTaskName", ""),
-                    activeTaskKeywords = tObj.optString("activeTaskKeywords", ""),
-                    activeTaskCourses = tObj.optString("activeTaskCourses", ""),
-                    supervisionStoppedForEnd = tObj.optLong("supervisionStoppedForEnd", 0L)
+                    activeTaskName = tObj.optString("activeTaskName", "")
                 )
             } else {
                 TimerSnapshot(
@@ -660,9 +429,7 @@ object FocusStore {
                             id = o.optString("id"),
                             name = o.optString("name"),
                             estimatedPomodoros = o.optInt("estimatedPomodoros", 1).coerceIn(1, 99),
-                            done = o.optBoolean("done", false),
-                            keywords = o.optString("keywords", ""),
-                            courses = o.optString("courses", "")
+                            done = o.optBoolean("done", false)
                         )
                     )
                 }
@@ -685,92 +452,16 @@ object FocusStore {
                 }
             }
 
-            val gObj = root.optJSONObject("guard")
-            val rules = linkedMapOf<String, AppRule>()
-            val rulesObj = gObj?.optJSONObject("rules")
-            if (rulesObj != null) {
-                val keys = rulesObj.keys()
-                while (keys.hasNext()) {
-                    val pkg = keys.next()
-                    val r = rulesObj.optJSONObject(pkg) ?: continue
-                    rules[pkg] = AppRule(
-                        packageName = pkg,
-                        scope = GuardScope.fromId(r.optString("scope", "app")),
-                        action = GuardAction.fromId(r.optString("action", "home")),
-                        enabled = r.optBoolean("enabled", true),
-                        words = r.optString("words", ""),
-                        biliShort = r.optBoolean("biliShort", true),
-                        biliRecommend = r.optBoolean("biliRecommend", false),
-                        biliComments = r.optBoolean("biliComments", false),
-                        biliAllowSearch = r.optBoolean("biliAllowSearch", true),
-                        biliRestrictVideo = r.optBoolean("biliRestrictVideo", false),
-                        biliKeywords = r.optString("biliKeywords", "STM32、Linux、数学、嵌入式、网课"),
-                        biliCourses = r.optString("biliCourses", "")
-                    )
-                }
-            }
-            val guard = GuardConfig(
-                enabled = gObj?.optBoolean("enabled", false) == true,
-                rules = rules
-            )
-
             AppState(
                 settings = settings,
                 timer = timer,
                 cycleCount = root.optInt("cycleCount", 0),
                 selectedTaskId = root.optString("selectedTaskId", "").ifEmpty { null },
                 tasks = tasks,
-                records = records,
-                guard = guard,
-                distractionLogs = logs,
-                diagnostics = diagnostics
+                records = records
             )
         } catch (_: JSONException) {
-            AppState(distractionLogs = logs, diagnostics = diagnostics)
+            AppState()
         }
-    }
-
-    private fun loadLogs(): List<DistractionLog> {
-        val raw = prefs.getString(KEY_LOGS, "[]") ?: "[]"
-        val out = mutableListOf<DistractionLog>()
-        try {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                out.add(
-                    DistractionLog(
-                        startMillis = o.optLong("startMillis", 0L),
-                        endMillis = o.optLong("endMillis", 0L),
-                        seconds = o.optInt("seconds", 0),
-                        packageName = o.optString("packageName", ""),
-                        reason = o.optString("reason", ""),
-                        actionId = o.optString("actionId", "toast")
-                    )
-                )
-            }
-        } catch (_: JSONException) {
-            // Ignore malformed history
-        }
-        return out
-    }
-
-    private fun loadDiagnostics(): List<DiagnosticEntry> {
-        val raw = prefs.getString(KEY_DIAGNOSTICS, "[]") ?: "[]"
-        val out = mutableListOf<DiagnosticEntry>()
-        try {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                out.add(
-                    DiagnosticEntry(
-                        timeMillis = o.optLong("timeMillis", 0L),
-                        message = o.optString("message", "")
-                    )
-                )
-            }
-        } catch (_: JSONException) {
-            // Ignore malformed diagnostics
-        }
-        return out
     }
 }

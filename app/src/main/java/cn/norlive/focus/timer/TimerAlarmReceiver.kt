@@ -14,8 +14,6 @@ class TimerAlarmReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_PAUSE -> FocusStore.pauseTimer(context)
             ACTION_RESUME -> FocusStore.startTimer(context)
-            ACTION_STOP_SUPERVISION -> FocusStore.stopSupervisionForCurrentRound(context)
-            ACTION_RESUME_SUPERVISION -> FocusStore.resumeSupervisionForCurrentRound(context)
             ACTION_TIMER_EXPIRED -> {
                 val endMillis = intent.getLongExtra(EXTRA_END_MILLIS, -1L)
                 FocusStore.completeTimerIfDue(context, endMillis)
@@ -27,8 +25,6 @@ class TimerAlarmReceiver : BroadcastReceiver() {
         const val ACTION_TIMER_EXPIRED = "cn.norlive.focus.action.TIMER_EXPIRED"
         const val ACTION_PAUSE = "cn.norlive.focus.action.PAUSE"
         const val ACTION_RESUME = "cn.norlive.focus.action.RESUME"
-        const val ACTION_STOP_SUPERVISION = "cn.norlive.focus.action.STOP_SUPERVISION"
-        const val ACTION_RESUME_SUPERVISION = "cn.norlive.focus.action.RESUME_SUPERVISION"
         private const val EXTRA_END_MILLIS = "end_millis"
         private const val ALARM_REQUEST_CODE = 4201
 
