@@ -17,6 +17,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Test supervision rules and window re-entry
+        run: |
+          javac -d /tmp/focus-tests app/src/main/java/cn/norlive/focus/GuardRules.java app/src/main/java/cn/norlive/focus/GuardWindowState.java tests/GuardRulesTest.java tests/GuardWindowStateTest.java
+          java -cp /tmp/focus-tests cn.norlive.focus.GuardRulesTest
+          java -cp /tmp/focus-tests cn.norlive.focus.GuardWindowStateTest
       - run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:

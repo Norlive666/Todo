@@ -90,7 +90,20 @@ public class MainActivity extends Activity {
             return false;
         }
         @JavascriptInterface public void guardSettings(){runOnUiThread(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));}
-        @JavascriptInterface public boolean guardConnected(){return FocusSupervisor.connected;}
+        @JavascriptInterface public String guardStatus() {
+            if (!guardPermission()) return "未授权";
+            if (!FocusSupervisor.connected) return "已授权，服务未连接";
+            return FocusSupervisor.supervisionStatus(MainActivity.this, FocusSupervisor.config(MainActivity.this));
+        }
+        @JavascriptInterface public String guardDiagnostics() {
+            return FocusSupervisor.prefs(MainActivity.this).getString("diagnostics", "[]");
+        }
+        @JavascriptInterface public void copyGuardDiagnostics(String text) {
+            runOnUiThread(() -> {
+                getSystemService(ClipboardManager.class)
+                        .setPrimaryClip(ClipData.newPlainText("监督诊断", text));
+            });
+        }
         @JavascriptInterface public String guardLogs(){return FocusSupervisor.prefs(MainActivity.this).getString("logs","[]");}
         @JavascriptInterface public String installedApps(){
             org.json.JSONArray arr=new org.json.JSONArray(); java.util.Set<String> seen=new java.util.HashSet<>();
