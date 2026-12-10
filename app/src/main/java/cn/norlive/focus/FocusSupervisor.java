@@ -13,7 +13,19 @@ import java.util.*;
 public class FocusSupervisor extends AccessibilityService {
     static final String PREF="focus_guard";
     static android.content.SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREF, MODE_PRIVATE); }
-    static boolean active(Context c) { return prefs(c).getLong("until",0)>System.currentTimeMillis(); }
+    static boolean active(Context context) {
+        SharedPreferences settings = prefs(context);
+        long until = settings.getLong("until", 0);
+        return until > System.currentTimeMillis() && until != settings.getLong("supervisionStoppedFor", 0);
+    }
+
+    static void stopCurrentRound(Context context) {
+        SharedPreferences settings = prefs(context);
+        long until = settings.getLong("until", 0);
+        if (!active(context)) return;
+        settings.edit().putLong("supervisionStoppedFor", until).apply();
+        writeDiagnostic(context, "已停止本轮监督，番茄计时继续");
+    }
     static boolean authorized(Context context) {
         String value = Settings.Secure.getString(context.getContentResolver(),
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
@@ -44,7 +56,15 @@ public class FocusSupervisor extends AccessibilityService {
     private final Runnable loop = new Runnable() {
         @Override public void run() {
             recheck.run();
-            handler.postDelayed(this, 750);
+            JSONObject cfg = config(FocusSupervisor.this);
+            if (active(FocusSupervisor.this) && cfg.optBoolean("enabled") && hasEnabledRule(cfg)) {
+                handler.postDelayed(this, 750);
+            }
+        }
+    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener sessionListener = (settings, key) -> {
+        if ("until".equals(key) || "config".equals(key) || "supervisionStoppedFor".equals(key)) {
+            refreshLoop();
         }
     };
 
@@ -52,11 +72,19 @@ public class FocusSupervisor extends AccessibilityService {
         super.onServiceConnected();
         connected = true;
         diagnostics("无障碍服务已连接");
+        prefs(this).registerOnSharedPreferenceChangeListener(sessionListener);
+        refreshLoop();
+    }
+
+    private void refreshLoop() {
         handler.removeCallbacks(loop);
-        handler.post(loop);
+        if (connected) handler.post(loop);
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (!active(this)) return;
+        JSONObject cfg = config(this);
+        if (!cfg.optBoolean("enabled") || !hasEnabledRule(cfg)) return;
         int type = event.getEventType();
         int window = event.getWindowId();
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED && Build.VERSION.SDK_INT >= 28
@@ -69,7 +97,6 @@ public class FocusSupervisor extends AccessibilityService {
                 activity = "";
             }
         }
-        if (!active(this)) return;
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getPackageName() != null) {
             String pkg = event.getPackageName().toString();
             if (!pkg.equals(currentPackage) || window != currentWindow) activity = "";
@@ -96,6 +123,7 @@ public class FocusSupervisor extends AccessibilityService {
     private void disconnect() {
         if (connected) diagnostics("无障碍服务已断开");
         connected = false;
+        prefs(this).unregisterOnSharedPreferenceChangeListener(sessionListener);
         if (!authorized(this)) stopService(new Intent(this, SupervisionForegroundService.class));
         handler.removeCallbacks(loop);
         handler.removeCallbacks(recheck);
@@ -128,7 +156,10 @@ public class FocusSupervisor extends AccessibilityService {
     static String supervisionStatus(Context context, JSONObject config) {
         if (!config.optBoolean("enabled")) return "监督已关闭";
         if (!hasEnabledRule(config)) return "没有启用的规则";
-        if (!active(context)) return "等待专注计时";
+        if (!active(context)) {
+            return prefs(context).getLong("until", 0) > System.currentTimeMillis()
+                    ? "本轮监督已停止" : "等待专注计时";
+        }
         if (!context.getSystemService(PowerManager.class).isInteractive()
                 || context.getSystemService(KeyguardManager.class).isKeyguardLocked()) return "等待屏幕解锁";
         return "监督中";

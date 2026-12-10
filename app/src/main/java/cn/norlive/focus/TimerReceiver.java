@@ -9,6 +9,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 public class TimerReceiver extends BroadcastReceiver {
+    static final String STOP_SUPERVISION = "cn.norlive.focus.STOP_SUPERVISION";
     private static final String FINISHED_CHANNEL = "focus_finished";
     private static final String FINISHED_NO_VIBRATION_CHANNEL = "focus_finished_no_vibration";
     private static final String COUNTDOWN_CHANNEL = "focus_countdown";
@@ -89,7 +90,8 @@ public class TimerReceiver extends BroadcastReceiver {
     }
 
     static void cancel(Context c) {
-        FocusSupervisor.prefs(c).edit().remove("timerEnd").remove("timerMode").putLong("until", 0).apply();
+        FocusSupervisor.prefs(c).edit().remove("timerEnd").remove("timerMode")
+                .remove("supervisionStoppedFor").putLong("until", 0).apply();
         PendingIntent p = pending(c, 0, PendingIntent.FLAG_NO_CREATE);
         if(p != null) { c.getSystemService(AlarmManager.class).cancel(p); p.cancel(); }
         c.getSystemService(NotificationManager.class).cancel(COUNTDOWN_ID);
@@ -130,6 +132,10 @@ public class TimerReceiver extends BroadcastReceiver {
     }
 
     @Override public void onReceive(Context c, Intent i) {
+        if (STOP_SUPERVISION.equals(i.getAction())) {
+            FocusSupervisor.stopCurrentRound(c);
+            return;
+        }
         complete(c, i.getLongExtra("end", 0));
     }
 }

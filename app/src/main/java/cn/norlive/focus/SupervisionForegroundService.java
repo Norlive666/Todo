@@ -20,7 +20,7 @@ public final class SupervisionForegroundService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable checkEnd = this::stopAtEnd;
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (preferences, key) -> {
-        if ("until".equals(key) || "config".equals(key)) {
+        if ("until".equals(key) || "config".equals(key) || "supervisionStoppedFor".equals(key)) {
             handler.removeCallbacks(checkEnd);
             handler.post(checkEnd);
         }
@@ -52,11 +52,15 @@ public final class SupervisionForegroundService extends Service {
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent tap = PendingIntent.getActivity(this, NOTIFICATION, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Intent stop = new Intent(this, TimerReceiver.class).setAction(TimerReceiver.STOP_SUPERVISION);
+            PendingIntent stopAction = PendingIntent.getBroadcast(this, NOTIFICATION, stop,
+                    PendingIntent.FLAG_IMMUTABLE);
             Notification notification = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(R.drawable.ic_focus)
                     .setContentTitle("专注监督运行中")
-                    .setContentText("点击返回 Focus，可暂停本轮专注")
+                    .setContentText("可停止本轮监督，计时继续")
                     .setContentIntent(tap).setOngoing(true).setOnlyAlertOnce(true)
+                    .addAction(new Notification.Action.Builder(null, "停止监督", stopAction).build())
                     .setShowWhen(false).build();
             startForeground(NOTIFICATION, notification);
             foreground = true;
@@ -79,6 +83,7 @@ public final class SupervisionForegroundService extends Service {
 
     @Override public void onTaskRemoved(Intent rootIntent) {
         FocusSupervisor.writeDiagnostic(this, "最近任务已移除");
+        FocusSupervisor.stopCurrentRound(this);
         stopAtEnd();
         super.onTaskRemoved(rootIntent);
     }
