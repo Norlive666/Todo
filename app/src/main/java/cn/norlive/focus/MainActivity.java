@@ -14,6 +14,7 @@ public class MainActivity extends Activity {
     static final String SHOW_TIMER = "cn.norlive.focus.SHOW_TIMER";
     private WebView web;
     private String pendingCsv;
+    private boolean visible;
     private static final int EXPORT_CSV = 802;
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
@@ -28,6 +29,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        recordLastProcessExit();
         web = new WebView(this);
         web.setBackgroundColor(0xfff5f3ee);
         web.getSettings().setJavaScriptEnabled(true);
@@ -49,8 +51,33 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        visible = true;
         TimerReceiver.restoreCountdown(this);
+        SupervisionForegroundService.sync(this);
         if(web != null) web.evaluateJavascript("window.refreshFocus && window.refreshFocus()", null);
+    }
+    @Override protected void onPause() {
+        visible = false;
+        super.onPause();
+    }
+
+    private void recordLastProcessExit() {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            java.util.List<ApplicationExitInfo> exits = getSystemService(ActivityManager.class)
+                    .getHistoricalProcessExitReasons(null, 0, 1);
+            if (exits.isEmpty()) return;
+            ApplicationExitInfo last = exits.get(0);
+            SharedPreferences preferences = FocusSupervisor.prefs(this);
+            if (last.getTimestamp() <= preferences.getLong("lastReportedExit", 0)) return;
+            String details = last.getDescription();
+            String reason = details != null && details.contains("SwipeUpClean") ? "（SwipeUpClean）" : "";
+            FocusSupervisor.writeDiagnostic(this, "上次进程退出 · 原因码 " + last.getReason() + reason
+                    + " · 无障碍开关" + (FocusSupervisor.authorized(this) ? "开启" : "关闭"));
+            preferences.edit().putLong("lastReportedExit", last.getTimestamp()).apply();
+        } catch (RuntimeException error) {
+            android.util.Log.w("FocusSupervisor", "Could not read process exit information");
+        }
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -73,21 +100,29 @@ public class MainActivity extends Activity {
                 catch(ActivityNotFoundException e) { pendingCsv = null; android.widget.Toast.makeText(MainActivity.this, "找不到文件保存工具", android.widget.Toast.LENGTH_LONG).show(); }
             });
         }
-        @JavascriptInterface public void schedule(double millis, String mode) { runOnUiThread(() -> TimerReceiver.schedule(MainActivity.this, (long)millis, mode)); }
+        @JavascriptInterface public void schedule(double millis, String mode) {
+            runOnUiThread(() -> {
+                TimerReceiver.schedule(MainActivity.this, (long) millis, mode);
+                if (visible && "focus".equals(mode)) SupervisionForegroundService.sync(MainActivity.this);
+            });
+        }
         @JavascriptInterface public void cancel() { runOnUiThread(() -> TimerReceiver.cancel(MainActivity.this)); }
         @JavascriptInterface public void complete(double millis) { runOnUiThread(() -> TimerReceiver.complete(MainActivity.this, (long)millis)); }
         @JavascriptInterface public void timerAlerts(boolean countdown, boolean finished, boolean vibrate) {
             runOnUiThread(() -> TimerReceiver.setAlerts(MainActivity.this, countdown, finished, vibrate));
         }
         @JavascriptInterface public void guardConfig(String json, String taskRules) {
-            try { new org.json.JSONObject(json); new org.json.JSONObject(taskRules); FocusSupervisor.prefs(MainActivity.this).edit().putString("config",json).putString("taskRules",taskRules).apply(); } catch(org.json.JSONException ignored) {}
+            try { new org.json.JSONObject(json); new org.json.JSONObject(taskRules); }
+            catch (org.json.JSONException ignored) { return; }
+            runOnUiThread(() -> {
+                SharedPreferences preferences = FocusSupervisor.prefs(MainActivity.this);
+                boolean changed = !json.equals(preferences.getString("config", ""));
+                preferences.edit().putString("config", json).putString("taskRules", taskRules).apply();
+                if (changed && visible) SupervisionForegroundService.sync(MainActivity.this);
+            });
         }
         @JavascriptInterface public boolean guardPermission() {
-            String enabled=Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            if(enabled==null)return false;
-            ComponentName service=new ComponentName(MainActivity.this, FocusSupervisor.class);
-            for(String name:enabled.split(":"))if(service.equals(ComponentName.unflattenFromString(name)))return true;
-            return false;
+            return FocusSupervisor.authorized(MainActivity.this);
         }
         @JavascriptInterface public void guardSettings(){runOnUiThread(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));}
         @JavascriptInterface public String guardStatus() {

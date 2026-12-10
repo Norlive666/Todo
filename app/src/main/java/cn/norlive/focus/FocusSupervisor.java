@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.provider.Settings;
 import android.view.accessibility.*;
 import android.widget.Toast;
 import org.json.*;
@@ -13,6 +14,16 @@ public class FocusSupervisor extends AccessibilityService {
     static final String PREF="focus_guard";
     static android.content.SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREF, MODE_PRIVATE); }
     static boolean active(Context c) { return prefs(c).getLong("until",0)>System.currentTimeMillis(); }
+    static boolean authorized(Context context) {
+        String value = Settings.Secure.getString(context.getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (value == null) return false;
+        ComponentName service = new ComponentName(context, FocusSupervisor.class);
+        for (String name : value.split(":")) {
+            if (service.equals(ComponentName.unflattenFromString(name))) return true;
+        }
+        return false;
+    }
     static volatile boolean connected;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final GuardWindowState windows = new GuardWindowState();
@@ -85,6 +96,7 @@ public class FocusSupervisor extends AccessibilityService {
     private void disconnect() {
         if (connected) diagnostics("无障碍服务已断开");
         connected = false;
+        if (!authorized(this)) stopService(new Intent(this, SupervisionForegroundService.class));
         handler.removeCallbacks(loop);
         handler.removeCallbacks(recheck);
         windows.clear();
@@ -102,21 +114,20 @@ public class FocusSupervisor extends AccessibilityService {
         catch (JSONException error) { return new JSONObject(); }
     }
 
+    static boolean hasEnabledRule(JSONObject config) {
+        JSONObject rules = config.optJSONObject("rules");
+        if (rules == null) return false;
+        Iterator<String> packages = rules.keys();
+        while (packages.hasNext()) {
+            JSONObject rule = rules.optJSONObject(packages.next());
+            if (rule != null && rule.optBoolean("enabled", true)) return true;
+        }
+        return false;
+    }
+
     static String supervisionStatus(Context context, JSONObject config) {
         if (!config.optBoolean("enabled")) return "监督已关闭";
-        JSONObject rules = config.optJSONObject("rules");
-        boolean hasRule = false;
-        if (rules != null) {
-            Iterator<String> packages = rules.keys();
-            while (packages.hasNext()) {
-                JSONObject rule = rules.optJSONObject(packages.next());
-                if (rule != null && rule.optBoolean("enabled", true)) {
-                    hasRule = true;
-                    break;
-                }
-            }
-        }
-        if (!hasRule) return "没有启用的规则";
+        if (!hasEnabledRule(config)) return "没有启用的规则";
         if (!active(context)) return "等待专注计时";
         if (!context.getSystemService(PowerManager.class).isInteractive()
                 || context.getSystemService(KeyguardManager.class).isKeyguardLocked()) return "等待屏幕解锁";
@@ -279,8 +290,10 @@ public class FocusSupervisor extends AccessibilityService {
         diagnostics(message);
     }
 
-    private void diagnostics(String message) {
-        SharedPreferences settings = prefs(this);
+    private void diagnostics(String message) { writeDiagnostic(this, message); }
+
+    static void writeDiagnostic(Context context, String message) {
+        SharedPreferences settings = prefs(context);
         try {
             JSONArray rows = new JSONArray(settings.getString("diagnostics", "[]"));
             JSONArray recent = new JSONArray();
