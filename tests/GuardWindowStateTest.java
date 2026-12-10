@@ -26,7 +26,17 @@ public class GuardWindowStateTest {
         eq(windows.recentWindow(2000), -1);
         windows.clear();
         eq(windows.packageFor(4), "");
-        System.out.println("12 window identity and re-entry checks passed");
+
+        eq(windows.requestBack(100), true);
+        // Temporary unknown windows end the current detection, not the Back cooldown.
+        windows.enter(31, bili);
+        windows.enter(32, "");
+        windows.remove(31);
+        windows.enter(33, bili);
+        eq(windows.requestBack(550), false);
+        eq(windows.requestBack(2099), false);
+        eq(windows.requestBack(2100), true);
+        System.out.println("16 window identity, re-entry and Back cooldown checks passed");
     }
 
     private static void eq(Object actual, Object expected) {

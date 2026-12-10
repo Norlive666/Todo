@@ -10,6 +10,7 @@ final class GuardWindowState {
     private long latestAt;
     private int foreground = -1;
     private String foregroundPackage = "";
+    private long nextBackAt;
 
     void observe(int window, String pkg, long now) {
         if (window < 0 || pkg.isEmpty()) return;
@@ -43,6 +44,12 @@ final class GuardWindowState {
     }
 
     boolean isForeground(int window) { return foreground >= 0 && foreground == window; }
+
+    boolean requestBack(long now) {
+        if (now < nextBackAt) return false;
+        nextBackAt = now + 2000;
+        return true;
+    }
 
     void clear() {
         packages.clear();

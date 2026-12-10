@@ -242,8 +242,11 @@ public class FocusSupervisor extends AccessibilityService {
         else {lastSeen=now;writeEpisode();}
         String key=pkg+"/"+reason+"/"+action;
         boolean exit="home".equals(action)||"back".equals(action);
-        if(!key.equals(lastAction)||(exit&&SystemClock.elapsedRealtime()-actionAt>2000)){
-            lastAction=key;actionAt=SystemClock.elapsedRealtime();
+        long actionTime = SystemClock.elapsedRealtime();
+        if ((!key.equals(lastAction) || (exit && actionTime - actionAt >= 2000))
+                && (!"back".equals(action) || windows.requestBack(actionTime))) {
+            lastAction = key;
+            actionAt = actionTime;
             if (active(this)) diagnostics(pkg + " · " + action + " · " + applyAction(action, pkg, reason));
         }
     }
