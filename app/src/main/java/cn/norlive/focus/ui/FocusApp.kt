@@ -100,12 +100,14 @@ fun FocusApp(
         TimerAlarmReceiver.canScheduleExact(context)
     }
 
-    val appLabelResolver: (String) -> String = remember(installedApps) {
-        val map = installedApps.associate { it.packageName to it.label }
-        { pkg ->
+    val appLabelMap = remember(installedApps) {
+        installedApps.associate { it.packageName to it.label }
+    }
+    val appLabelResolver: (String) -> String = remember(appLabelMap) {
+        { pkg: String ->
             when {
                 GuardRules.isBilibili(pkg) -> "哔哩哔哩"
-                map.containsKey(pkg) -> map[pkg]!!
+                appLabelMap.containsKey(pkg) -> appLabelMap[pkg]!!
                 else -> pkg
             }
         }
