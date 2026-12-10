@@ -5,7 +5,21 @@ import java.util.regex.*;
 
 /** Pure rule evaluator: never receives or stores screenshots. */
 final class GuardRules {
+    private static final Pattern BILI_SHORT_ACTIVITY = Pattern.compile("(?i)(?:^|[.$])(?:story|vertical_?video|short_?video)(?:[a-z0-9_$]*activity|\\.)");
+    private static final Pattern BILI_SHORT_VIEW = Pattern.compile("(?:story(?:_video)?|vertical(?:_video)?|short_video)_(?:root|container|pager|view_?pager|recycler|player)");
+
     static boolean bili(String p) { return "tv.danmaku.bili".equals(p) || "com.bilibili.app.in".equals(p); }
+    static boolean biliShortActivity(String activity) { return BILI_SHORT_ACTIVITY.matcher(activity).find(); }
+    static boolean biliShortView(String id, boolean selected, CharSequence text, CharSequence description) {
+        return BILI_SHORT_VIEW.matcher(id).matches() ||
+                (selected && (shortLabel(text) || shortLabel(description)));
+    }
+    private static boolean shortLabel(CharSequence value) {
+        if(value == null) return false;
+        String label = value.toString().trim();
+        return "短视频".equals(label) || "竖屏短视频".equals(label);
+    }
+
     static boolean match(String text, String csv) {
         if (text == null || csv == null) return false;
         String lower = text.toLowerCase(Locale.ROOT);

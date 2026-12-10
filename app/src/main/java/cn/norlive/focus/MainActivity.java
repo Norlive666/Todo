@@ -11,6 +11,7 @@ import android.view.View;
 import android.webkit.*;
 
 public class MainActivity extends Activity {
+    static final String SHOW_TIMER = "cn.norlive.focus.SHOW_TIMER";
     private WebView web;
     private String pendingCsv;
     private static final int EXPORT_CSV = 802;
@@ -39,15 +40,30 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
         });
-        web.setWebChromeClient(new WebChromeClient());
         web.addJavascriptInterface(new Bridge(), "FocusNative");
         setContentView(web);
-        TimerReceiver.createChannel(this);
+        TimerReceiver.createChannels(this);
         web.loadUrl("file:///android_asset/index.html");
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
     }
-    @Override protected void onResume() { super.onResume(); if(web != null) web.evaluateJavascript("window.refreshFocus && window.refreshFocus()", null); }
+    @Override protected void onResume() {
+        super.onResume();
+        TimerReceiver.restoreCountdown(this);
+        if(web != null) web.evaluateJavascript("window.refreshFocus && window.refreshFocus()", null);
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if(web != null && SHOW_TIMER.equals(intent.getAction()))
+            web.evaluateJavascript("window.openFocusTimer && window.openFocusTimer()", null);
+    }
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if(request == 1 && web != null) {
+            TimerReceiver.restoreCountdown(this);
+            web.evaluateJavascript("window.refreshFocus && window.refreshFocus()", null);
+        }
+    }
     @Override public void onBackPressed() { if(web != null) web.evaluateJavascript("window.focusBack && window.focusBack()", r -> { if("false".equals(r)) super.onBackPressed(); }); else super.onBackPressed(); }
     class Bridge {
         @JavascriptInterface public void exportCsv(String csv, String filename) {
@@ -57,19 +73,21 @@ public class MainActivity extends Activity {
                 catch(ActivityNotFoundException e) { pendingCsv = null; android.widget.Toast.makeText(MainActivity.this, "找不到文件保存工具", android.widget.Toast.LENGTH_LONG).show(); }
             });
         }
-        @JavascriptInterface public void schedule(double millis, String mode) { FocusSupervisor.prefs(MainActivity.this).edit().putLong("until", "focus".equals(mode)?(long)millis:0).apply(); runOnUiThread(() -> TimerReceiver.schedule(MainActivity.this, (long)millis, mode)); }
-        @JavascriptInterface public void cancel() { FocusSupervisor.prefs(MainActivity.this).edit().putLong("until",0).apply(); runOnUiThread(() -> TimerReceiver.cancel(MainActivity.this)); }
+        @JavascriptInterface public void schedule(double millis, String mode) { runOnUiThread(() -> TimerReceiver.schedule(MainActivity.this, (long)millis, mode)); }
+        @JavascriptInterface public void cancel() { runOnUiThread(() -> TimerReceiver.cancel(MainActivity.this)); }
+        @JavascriptInterface public void complete(double millis) { runOnUiThread(() -> TimerReceiver.complete(MainActivity.this, (long)millis)); }
         @JavascriptInterface public void guardConfig(String json, String taskRules) {
             try { new org.json.JSONObject(json); new org.json.JSONObject(taskRules); FocusSupervisor.prefs(MainActivity.this).edit().putString("config",json).putString("taskRules",taskRules).apply(); } catch(org.json.JSONException ignored) {}
         }
         @JavascriptInterface public boolean guardPermission() {
-            android.view.accessibility.AccessibilityManager m=getSystemService(android.view.accessibility.AccessibilityManager.class);
-            for(android.accessibilityservice.AccessibilityServiceInfo i:m.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
-                android.content.pm.ServiceInfo si=i.getResolveInfo().serviceInfo;
-                if(getPackageName().equals(si.packageName)&&FocusSupervisor.class.getName().equals(si.name))return true;
-            } return false;
+            String enabled=Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if(enabled==null)return false;
+            ComponentName service=new ComponentName(MainActivity.this, FocusSupervisor.class);
+            for(String name:enabled.split(":"))if(service.equals(ComponentName.unflattenFromString(name)))return true;
+            return false;
         }
         @JavascriptInterface public void guardSettings(){runOnUiThread(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));}
+        @JavascriptInterface public boolean guardConnected(){return FocusSupervisor.connected;}
         @JavascriptInterface public String guardLogs(){return FocusSupervisor.prefs(MainActivity.this).getString("logs","[]");}
         @JavascriptInterface public String installedApps(){
             org.json.JSONArray arr=new org.json.JSONArray(); java.util.Set<String> seen=new java.util.HashSet<>();
@@ -85,6 +103,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean exactEnabled() { return Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager.class).canScheduleExactAlarms(); }
         @JavascriptInterface public void openExactSettings() { runOnUiThread(() -> { if(Build.VERSION.SDK_INT >= 31) { try { startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName()))); } catch(ActivityNotFoundException e) { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } } }); }
         @JavascriptInterface public void notifications() { runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()))); }
+        @JavascriptInterface public boolean countdownEnabled() { return TimerReceiver.countdownEnabled(MainActivity.this); }
         @JavascriptInterface public void theme(boolean dark) { runOnUiThread(() -> { int c=dark?0xff18191c:0xfffaf5ee; getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }); }
     }
 }

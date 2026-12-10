@@ -13,32 +13,46 @@ public class FocusSupervisor extends AccessibilityService {
     static final String PREF="focus_guard";
     static android.content.SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREF, MODE_PRIVATE); }
     static boolean active(Context c) { return prefs(c).getLong("until",0)>System.currentTimeMillis(); }
+    static volatile boolean connected;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private String currentPackage="", activity="", episodePackage="", episodeReason="", lastAction="";
+    private int currentWindow=-1;
+    private long windowChangedAt;
     private String episodeAction="toast";
     private long episodeStart=0, lastSeen=0, actionAt=0;
-    private final Runnable loop=new Runnable(){public void run(){try{inspect();}catch(RuntimeException e){endEpisode();} finally{handler.postDelayed(this,750);}}};
-    @Override protected void onServiceConnected(){super.onServiceConnected();handler.removeCallbacks(loop);handler.post(loop);}
+    private final Runnable recheck=()->{try{inspect();}catch(RuntimeException e){endEpisode();}};
+    private final Runnable loop=new Runnable(){public void run(){recheck.run();handler.postDelayed(this,750);}};
+    @Override protected void onServiceConnected(){super.onServiceConnected();connected=true;handler.removeCallbacks(loop);handler.post(loop);}
     @Override public void onAccessibilityEvent(AccessibilityEvent e){
         if(!active(this)) return;
         if(e.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getPackageName()!=null){
-            currentPackage=e.getPackageName().toString();
+            String pkg=e.getPackageName().toString();
+            int window=e.getWindowId();
+            if(!pkg.equals(currentPackage)||window!=currentWindow)activity="";
+            currentPackage=pkg;
+            currentWindow=window;
+            windowChangedAt=SystemClock.uptimeMillis();
             String cls=String.valueOf(e.getClassName());
             // Dialog/view class names are not reliable activity identifiers.
-            activity=cls.toLowerCase(Locale.ROOT).contains("activity")?cls:"";
+            if(cls.toLowerCase(Locale.ROOT).endsWith("activity"))activity=cls;
+            handler.removeCallbacks(recheck);
+            handler.post(recheck);
         }
     }
     @Override public void onInterrupt(){endEpisode();}
-    @Override public boolean onUnbind(Intent i){handler.removeCallbacks(loop);endEpisode();return super.onUnbind(i);}
-    @Override public void onDestroy(){handler.removeCallbacks(loop);endEpisode();super.onDestroy();}
+    @Override public boolean onUnbind(Intent i){disconnect();return super.onUnbind(i);}
+    @Override public void onDestroy(){disconnect();super.onDestroy();}
+    private void disconnect(){connected=false;handler.removeCallbacks(loop);handler.removeCallbacks(recheck);endEpisode();}
     private boolean isLauncher(String pkg){android.content.pm.ResolveInfo r=getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);return r!=null&&r.activityInfo!=null&&pkg.equals(r.activityInfo.packageName);}
     private JSONObject config(){try{return new JSONObject(prefs(this).getString("config","{}"));}catch(JSONException e){return new JSONObject();}}
     private boolean contains(JSONArray a,String value){if(a!=null)for(int i=0;i<a.length();i++)if(value.equals(a.optString(i)))return true;return false;}
     private void inspect(){
         JSONObject cfg=config(); long now=System.currentTimeMillis();
-        if(!cfg.optBoolean("enabled") || !active(this) || !getSystemService(PowerManager.class).isInteractive() || getSystemService(KeyguardManager.class).isKeyguardLocked()){endEpisode();activity="";currentPackage="";return;}
-        AccessibilityNodeInfo root=getRootInActiveWindow(); if(root==null){endEpisode();return;}
-        String pkg=root.getPackageName()==null?"":root.getPackageName().toString(); String reason=null; String action="toast";
+        if(!cfg.optBoolean("enabled") || !active(this) || !getSystemService(PowerManager.class).isInteractive() || getSystemService(KeyguardManager.class).isKeyguardLocked()){endEpisode();activity="";currentPackage="";currentWindow=-1;return;}
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        String pkg=root==null||root.getPackageName()==null?"":root.getPackageName().toString();
+        if(pkg.isEmpty() && SystemClock.uptimeMillis()-windowChangedAt<=1000)pkg=currentPackage;
+        String reason=null; String action="toast";
         try {
             if(pkg.equals(getPackageName()) || pkg.equals("com.android.settings") || pkg.equals("com.android.systemui") || pkg.isEmpty() || isLauncher(pkg)) return;
             JSONObject rules=cfg.optJSONObject("rules");
@@ -47,20 +61,20 @@ public class FocusSupervisor extends AccessibilityService {
             action=rule.optString("action","toast");
             String scope=rule.optString("scope","app");
             if("app".equals(scope))reason="限制应用";
-            else if("keyword".equals(scope)){
+            else if("keyword".equals(scope)&&root!=null&&root.getPackageName()!=null){
                 if(pageMatches(root,rule.optString("words",""),0,new int[]{0}))reason="指定页面关键词";
             }
             else if("bili".equals(scope)&&GuardRules.bili(pkg)){
-                Page p=new Page(); collect(root,p,0);
-                String cls=pkg.equals(currentPackage)?activity.toLowerCase(Locale.ROOT):"";
-                boolean sh=cls.contains("story")||cls.contains("verticalvideo")||p.shortPage;
+                Page p=new Page(); if(root!=null&&root.getPackageName()!=null)collect(root,p,0);
+                String cls=pkg.equals(currentPackage)&&(root==null||root.getWindowId()==currentWindow)?activity.toLowerCase(Locale.ROOT):"";
+                boolean sh=GuardRules.biliShortActivity(cls)||p.shortPage;
                 boolean search=cls.contains("searchactivity")||p.search;
                 boolean video=cls.contains("videodetail")||cls.contains("videoplayer")||p.video;
                 String kw=rule.optString("keywords",cfg.optString("keywords","")); String courses=rule.optString("courses",cfg.optString("courses",""));
                 try { JSONObject override=new JSONObject(prefs(this).getString("taskRules","{}"));if(!override.optString("keywords").trim().isEmpty())kw=override.optString("keywords");if(!override.optString("courses").trim().isEmpty())courses=override.optString("courses"); }catch(JSONException ignored){}
                 reason=GuardRules.evaluate(sh,p.recommend,p.comment,search,video,p.title,p.ids,rule.optBoolean("short",cfg.optBoolean("short",true)),rule.optBoolean("recommend",cfg.optBoolean("recommend",false)),rule.optBoolean("comments",cfg.optBoolean("comments",false)),rule.optBoolean("search",cfg.optBoolean("search",true)),rule.optBoolean("restrict",cfg.optBoolean("restrict",false)),kw,courses);
             }
-        } finally {root.recycle(); if(reason==null)endEpisode();}
+        } finally {if(root!=null)root.recycle(); if(reason==null)endEpisode();}
         if(reason==null)return;
         if(!pkg.equals(episodePackage)||!reason.equals(episodeReason)||!action.equals(episodeAction)){endEpisode();episodePackage=pkg;episodeReason=reason;episodeAction=action;episodeStart=now;lastSeen=now;writeEpisode();}
         else {lastSeen=now;writeEpisode();}
@@ -80,8 +94,14 @@ public class FocusSupervisor extends AccessibilityService {
     }
     private void applyAction(String action,String pkg,String reason){
         if("record".equals(action))return;
-        if("home".equals(action)||"back".equals(action)){
-            if(performGlobalAction("home".equals(action)?GLOBAL_ACTION_HOME:GLOBAL_ACTION_BACK))return;
+        if("home".equals(action)){
+            if(performGlobalAction(GLOBAL_ACTION_HOME))return;
+            try{
+                startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            }catch(ActivityNotFoundException | SecurityException ignored){}
+        } else if("back".equals(action)){
+            if(performGlobalAction(GLOBAL_ACTION_BACK))return;
         } else if("notify".equals(action)){
             NotificationManager nm=getSystemService(NotificationManager.class);
             if(nm.areNotificationsEnabled()){
@@ -102,7 +122,7 @@ public class FocusSupervisor extends AccessibilityService {
         if(depth>25||p.nodes++>=350||!n.isVisibleToUser()||n.isPassword()||n.isEditable())return;
         String id=n.getViewIdResourceName();id=id==null?"":id.toLowerCase(Locale.ROOT);String suffix=id.substring(id.lastIndexOf('/')+1);
         // Candidate IDs: require a real page-level container, not a tab label or card.
-        p.shortPage|=suffix.matches("(story|vertical_video|short_video)_(root|container|pager|recycler|player)");
+        p.shortPage|=GuardRules.biliShortView(suffix,n.isSelected(),n.getText(),n.getContentDescription());
         p.search|=suffix.matches("search_(root|result_container|result_list|result_recycler)");
         p.recommend|=suffix.matches("(recommend|home_recommend|feed)_(root|container|recycler|list)");
         p.comment|=suffix.matches("(comment|reply)_(root|dialog|panel|sheet)");
