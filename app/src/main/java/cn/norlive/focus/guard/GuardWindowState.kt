@@ -71,10 +71,16 @@ class GuardWindowState {
 
     /**
      * Filters stale TYPE_WINDOW_CONTENT_CHANGED events from background apps (same idea as Reef).
-     * Never blocks if we don't yet know the foreground package.
+     * Never blocks when the known foreground is unknown or excluded (e.g. Launcher / Focus),
+     * because warm-resuming a supervised app from Launcher often fires CONTENT_CHANGED before STATE_CHANGED.
      */
-    fun isStaleContentEvent(eventPkg: String, nowUptimeMs: Long): Boolean {
+    fun isStaleContentEvent(
+        eventPkg: String,
+        nowUptimeMs: Long,
+        foregroundIsExcluded: Boolean = false
+    ): Boolean {
         if (eventPkg.isEmpty()) return true
+        if (foregroundIsExcluded) return false
         val knownFg = foregroundPackage.ifEmpty { recentPackage(nowUptimeMs) }
         return knownFg.isNotEmpty() && knownFg != eventPkg
     }

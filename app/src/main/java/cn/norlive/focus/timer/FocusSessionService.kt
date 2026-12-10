@@ -17,6 +17,7 @@ import cn.norlive.focus.R
 import cn.norlive.focus.data.FocusStore
 import cn.norlive.focus.data.TimerMode
 import cn.norlive.focus.guard.AccessibilityHelper
+import cn.norlive.focus.guard.FocusAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,6 +101,7 @@ class FocusSessionService : Service() {
     private fun ensureTickerRunning() {
         if (tickJob?.isActive == true) return
         tickJob = serviceScope.launch {
+            var tickCounter = 0
             while (isActive) {
                 val state = FocusStore.state.value
                 val timer = state.timer
@@ -115,6 +117,13 @@ class FocusSessionService : Service() {
                         break
                     }
                 }
+                if (tickCounter % 2 == 0 &&
+                    FocusStore.isSupervisionActive(this@FocusSessionService, now) &&
+                    AccessibilityHelper.isScreenInteractiveAndUnlocked(this@FocusSessionService)
+                ) {
+                    FocusAccessibilityService.requestHeartbeatCheck()
+                }
+                tickCounter++
                 promoteOrUpdateForeground()
                 delay(1000L)
             }

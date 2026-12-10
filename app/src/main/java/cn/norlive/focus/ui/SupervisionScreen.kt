@@ -70,7 +70,7 @@ fun SupervisionScreen(
     onToggleGuardEnabled: (Boolean) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestIgnoreBatteryOpt: () -> Unit,
-    onOpenAppDetails: () -> Unit,
+    onOpenBackgroundPopupPerms: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onResumeRound: () -> Unit,
     onTryAutoRestoreA11y: () -> Unit,
@@ -194,9 +194,9 @@ fun SupervisionScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "1. 省电策略设为「无限制」（忽略电池优化）\n" +
-                            "2. 在应用详情中开启「允许自启动」\n" +
-                            "3. 在多任务最近任务中给 Focus 卡片「加锁」，避免一键清理强行停止导致无障碍开关被系统关闭",
+                        "1. 在「后台弹出与自启动」中开启「后台弹出界面」和「允许自启动」（支持检测到受监督应用后自动跳回 Focus）\n" +
+                            "2. 省电策略设为「无限制」（忽略电池优化）\n" +
+                            "3. 在多任务最近任务中给 Focus 卡片「加锁」，防止一键清理导致无障碍授权被系统关闭",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -211,10 +211,10 @@ fun SupervisionScreen(
                             Text(if (ignoringBatteryOpt) "电池优化：已无限制" else "忽略电池优化")
                         }
                         OutlinedButton(
-                            onClick = onOpenAppDetails,
+                            onClick = onOpenBackgroundPopupPerms,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("自启动/应用详情")
+                            Text("后台弹出/自启动")
                         }
                     }
                     Row(

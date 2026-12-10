@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import cn.norlive.focus.data.FocusStore
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     private var statusRefreshToken by mutableIntStateOf(0)
     private var openTimerToken by mutableIntStateOf(0)
+    private var redirectNotice by mutableStateOf<String?>(null)
     private var pendingCsvContent: String? = null
 
     private val a11ySettingsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -81,14 +83,14 @@ class MainActivity : ComponentActivity() {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        if (intent?.action == ACTION_OPEN_TIMER) {
-            openTimerToken++
-        }
+        handleNavigationIntent(intent)
 
         setContent {
             FocusApp(
                 statusRefreshToken = statusRefreshToken,
                 openTimerToken = openTimerToken,
+                redirectNotice = redirectNotice,
+                onDismissRedirectNotice = { redirectNotice = null },
                 onExportCsv = { filename, content ->
                     pendingCsvContent = content
                     try {
@@ -116,8 +118,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == ACTION_OPEN_TIMER) {
-            openTimerToken++
+        setIntent(intent)
+        handleNavigationIntent(intent)
+    }
+
+    private fun handleNavigationIntent(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_OPEN_TIMER -> openTimerToken++
+            ACTION_GUARD_REDIRECT -> {
+                openTimerToken++
+                val app = intent.getStringExtra(EXTRA_BLOCKED_APP).orEmpty()
+                val reason = intent.getStringExtra(EXTRA_BLOCKED_REASON).orEmpty()
+                redirectNotice = if (app.isNotBlank()) {
+                    "已拦截 $app · $reason，回到专注"
+                } else {
+                    "已拦截分心应用，回到专注"
+                }
+            }
         }
     }
 
@@ -163,5 +180,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_OPEN_TIMER = "cn.norlive.focus.action.OPEN_TIMER"
+        const val ACTION_GUARD_REDIRECT = "cn.norlive.focus.action.GUARD_REDIRECT"
+        const val EXTRA_BLOCKED_APP = "blocked_app"
+        const val EXTRA_BLOCKED_REASON = "blocked_reason"
     }
 }

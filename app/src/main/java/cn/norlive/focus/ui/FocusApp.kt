@@ -49,6 +49,8 @@ import java.util.Locale
 fun FocusApp(
     statusRefreshToken: Int,
     openTimerToken: Int,
+    redirectNotice: String?,
+    onDismissRedirectNotice: () -> Unit,
     onExportCsv: (filename: String, content: String) -> Unit,
     onThemeChanged: (Boolean) -> Unit
 ) {
@@ -145,7 +147,9 @@ fun FocusApp(
                         state = state,
                         nowMillis = nowMillis,
                         guardStatus = guardStatus,
+                        redirectNotice = redirectNotice,
                         notificationsEnabled = notificationsEnabled,
+                        onDismissRedirectNotice = onDismissRedirectNotice,
                         onSwitchMode = { FocusStore.switchMode(context, it) },
                         onToggleStartPause = {
                             if (state.timer.isRunning) FocusStore.pauseTimer(context)
@@ -185,7 +189,7 @@ fun FocusApp(
                         onToggleGuardEnabled = { FocusStore.setGuardEnabled(context, it) },
                         onOpenAccessibilitySettings = { AccessibilityHelper.openAccessibilitySettings(context) },
                         onRequestIgnoreBatteryOpt = { AccessibilityHelper.requestIgnoreBatteryOptimizations(context) },
-                        onOpenAppDetails = { AccessibilityHelper.openAppDetails(context) },
+                        onOpenBackgroundPopupPerms = { AccessibilityHelper.openBackgroundPopupPermissions(context) },
                         onOpenNotificationSettings = { AccessibilityHelper.openNotificationSettings(context) },
                         onResumeRound = { FocusStore.resumeSupervisionForCurrentRound(context) },
                         onTryAutoRestoreA11y = {

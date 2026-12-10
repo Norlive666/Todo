@@ -58,7 +58,9 @@ fun TimerScreen(
     state: AppState,
     nowMillis: Long,
     guardStatus: String,
+    redirectNotice: String?,
     notificationsEnabled: Boolean,
+    onDismissRedirectNotice: () -> Unit,
     onSwitchMode: (TimerMode) -> Unit,
     onToggleStartPause: () -> Unit,
     onReset: () -> Unit,
@@ -120,6 +122,34 @@ fun TimerScreen(
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
+        }
+
+        if (!redirectNotice.isNullOrBlank()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = redirectNotice,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        TextButton(onClick = onDismissRedirectNotice) {
+                            Text("知道了")
+                        }
+                    }
                 }
             }
         }

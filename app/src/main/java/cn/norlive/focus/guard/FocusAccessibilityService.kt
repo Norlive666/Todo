@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import cn.norlive.focus.MainActivity
 import cn.norlive.focus.data.DistractionLog
 import cn.norlive.focus.data.FocusStore
 import cn.norlive.focus.data.GuardAction
@@ -26,7 +27,7 @@ import java.util.Locale
 
 /**
  * Pure-native Accessibility supervision engine combining open-source best practices from:
- * - Reef (BlockerService): event-driven STATE + CONTENT handling, stale content filtering,
+ * - Reef (BlockerService): event-driven STATE + CONTENT handling, rootInActiveWindow priority,
  *   immediate package-transition reset, screen on/off awareness, START_STICKY + onUnbind/onRebind.
  * - Mindful (MindfulAccessibilityService): screen lock/unlock pause/resume, scroll monitoring.
  * - GKD (A11yService / ForegroundWindowTracker): TYPE_APPLICATION window priority, live root
@@ -46,10 +47,12 @@ class FocusAccessibilityService : AccessibilityService() {
     private var currentPackage = ""
     private var currentWindow = -1
     private var currentActivity = ""
+    private var pendingHintPackage = ""
+    private var pendingHintAtUptime = 0L
 
     private var episodePackage = ""
     private var episodeReason = ""
-    private var episodeActionId = GuardAction.TOAST.id
+    private var episodeActionId = GuardAction.OPEN_FOCUS.id
     private var episodeStartMillis = 0L
     private var episodeLastSeenMillis = 0L
 
@@ -63,6 +66,7 @@ class FocusAccessibilityService : AccessibilityService() {
                 Intent.ACTION_SCREEN_OFF -> {
                     stopFallbackLoop()
                     handler.removeCallbacks(recheckRunnable)
+                    handler.removeCallbacks(followUpRecheckRunnable)
                     recheckPending = false
                     endEpisode()
                     decision("屏幕已关闭，暂停监督轮询")
@@ -85,6 +89,13 @@ class FocusAccessibilityService : AccessibilityService() {
             decision("监督检查异常 · ${error.javaClass.simpleName}")
             endEpisode()
         }
+    }
+
+    private val followUpRecheckRunnable = Runnable {
+        if (!isConnected) return@Runnable
+        if (!FocusStore.isSupervisionActive(this)) return@Runnable
+        if (!AccessibilityHelper.isScreenInteractiveAndUnlocked(this)) return@Runnable
+        recheckRunnable.run()
     }
 
     private val fallbackLoopRunnable = object : Runnable {
@@ -132,7 +143,6 @@ class FocusAccessibilityService : AccessibilityService() {
         refreshLauncherPackages()
         registerScreenReceiver()
         FocusStore.addDiagnostic(this, logMessage)
-        // GKD pattern: ensure foreground session service is running when active.
         FocusSessionService.sync(this)
         refreshMonitoring()
     }
@@ -163,13 +173,12 @@ class FocusAccessibilityService : AccessibilityService() {
                     }
                 }
                 ensureFallbackLoop()
-                scheduleImmediateRecheck()
+                scheduleImmediateRecheck(scheduleFollowUp = true)
             }
 
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 if (eventPkg.isNotEmpty()) {
                     val pkgChanged = windowState.observeState(winId, eventPkg, nowUptime)
-                    // Reef pattern: leaving or switching package resets episode/action lock immediately.
                     if (pkgChanged) {
                         endEpisode()
                         currentActivity = ""
@@ -183,9 +192,17 @@ class FocusAccessibilityService : AccessibilityService() {
                     if (cls.lowercase(Locale.ROOT).endsWith("activity")) {
                         currentActivity = cls
                     }
+                    if (!isExcluded(eventPkg)) {
+                        pendingHintPackage = eventPkg
+                        pendingHintAtUptime = nowUptime
+                    } else {
+                        pendingHintPackage = ""
+                        pendingHintAtUptime = 0L
+                        endEpisode()
+                    }
                 }
                 ensureFallbackLoop()
-                scheduleImmediateRecheck()
+                scheduleImmediateRecheck(scheduleFollowUp = true)
             }
 
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
@@ -196,7 +213,20 @@ class FocusAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (eventPkg.isNotEmpty() && isExcluded(eventPkg)) return
-                if (eventPkg.isNotEmpty() && windowState.isStaleContentEvent(eventPkg, nowUptime)) return
+                val hasActiveRule = eventPkg.isNotEmpty() &&
+                    FocusStore.state.value.guard.rules[eventPkg]?.enabled == true
+                val prevFg = windowState.currentForegroundPackage()
+                val prevExcluded = prevFg.isEmpty() || isExcluded(prevFg)
+                // Never drop content events from a supervised app or after being on Launcher/Focus!
+                if (!hasActiveRule && eventPkg.isNotEmpty() &&
+                    windowState.isStaleContentEvent(eventPkg, nowUptime, prevExcluded)
+                ) {
+                    return
+                }
+                if (hasActiveRule) {
+                    pendingHintPackage = eventPkg
+                    pendingHintAtUptime = nowUptime
+                }
                 ensureFallbackLoop()
                 scheduleThrottledContentRecheck()
             }
@@ -227,6 +257,7 @@ class FocusAccessibilityService : AccessibilityService() {
         unregisterScreenReceiver()
         stopFallbackLoop()
         handler.removeCallbacks(recheckRunnable)
+        handler.removeCallbacks(followUpRecheckRunnable)
         recheckPending = false
         windowState.clear()
         endEpisode()
@@ -259,6 +290,7 @@ class FocusAccessibilityService : AccessibilityService() {
 
     private fun refreshMonitoring() {
         handler.removeCallbacks(recheckRunnable)
+        handler.removeCallbacks(followUpRecheckRunnable)
         recheckPending = false
         stopFallbackLoop()
         if (!isConnected) return
@@ -271,6 +303,18 @@ class FocusAccessibilityService : AccessibilityService() {
             currentPackage = ""
             currentWindow = -1
             currentActivity = ""
+            pendingHintPackage = ""
+            pendingHintAtUptime = 0L
+        }
+    }
+
+    private fun onHeartbeatFromForegroundService() {
+        if (!isConnected) return
+        if (!FocusStore.isSupervisionActive(this)) return
+        if (!AccessibilityHelper.isScreenInteractiveAndUnlocked(this)) return
+        ensureFallbackLoop()
+        if (!recheckPending) {
+            scheduleImmediateRecheck()
         }
     }
 
@@ -287,10 +331,14 @@ class FocusAccessibilityService : AccessibilityService() {
         loopScheduled = false
     }
 
-    private fun scheduleImmediateRecheck() {
+    private fun scheduleImmediateRecheck(scheduleFollowUp: Boolean = false) {
         handler.removeCallbacks(recheckRunnable)
         recheckPending = true
         handler.post(recheckRunnable)
+        if (scheduleFollowUp) {
+            handler.removeCallbacks(followUpRecheckRunnable)
+            handler.postDelayed(followUpRecheckRunnable, LAUNCH_FOLLOWUP_DELAY_MS)
+        }
     }
 
     private fun scheduleThrottledContentRecheck() {
@@ -334,10 +382,9 @@ class FocusAccessibilityService : AccessibilityService() {
             pkg in launcherPackages
     }
 
-    /**
-     * Picks the topmost interactive TYPE_APPLICATION window, preventing status bar / gesture pill /
-     * Toast / IME windows from blinding app supervision.
-     */
+    private fun isSystemOverlayPackage(pkg: String): Boolean =
+        pkg == "com.android.systemui" || pkg.contains("inputmethod") || pkg.contains("keyboard")
+
     private fun pickApplicationWindow(list: List<AccessibilityWindowInfo>): AccessibilityWindowInfo? {
         var bestFocused: AccessibilityWindowInfo? = null
         var bestActive: AccessibilityWindowInfo? = null
@@ -367,6 +414,42 @@ class FocusAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resolveLiveForegroundPackageFast(): String {
+        val activeRoot = try {
+            rootInActiveWindow
+        } catch (_: RuntimeException) {
+            null
+        }
+        try {
+            val activePkg = nodePackage(activeRoot)
+            if (activePkg.isNotEmpty() && !isSystemOverlayPackage(activePkg)) {
+                return activePkg
+            }
+        } finally {
+            safeRecycle(activeRoot)
+        }
+        val list = try {
+            super.getWindows() ?: emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+        try {
+            val appWin = pickApplicationWindow(list) ?: return ""
+            val root = try {
+                appWin.root
+            } catch (_: RuntimeException) {
+                null
+            }
+            return try {
+                nodePackage(root)
+            } finally {
+                safeRecycle(root)
+            }
+        } finally {
+            for (w in list) safeRecycle(w)
+        }
+    }
+
     private fun inspect() {
         val status = AccessibilityHelper.supervisionStatusLabel(this)
         if (status != "监督中") {
@@ -376,6 +459,8 @@ class FocusAccessibilityService : AccessibilityService() {
             currentPackage = ""
             currentWindow = -1
             currentActivity = ""
+            pendingHintPackage = ""
+            pendingHintAtUptime = 0L
             return
         }
 
@@ -390,7 +475,7 @@ class FocusAccessibilityService : AccessibilityService() {
         var pkg = ""
         var source = ""
         var reason: String? = null
-        var action = GuardAction.TOAST
+        var action = GuardAction.OPEN_FOCUS
         var windowId = -1
         val nowWall = System.currentTimeMillis()
         val nowUptime = SystemClock.uptimeMillis()
@@ -408,52 +493,66 @@ class FocusAccessibilityService : AccessibilityService() {
                 }
             }
 
+            // 1) Authoritative live rootInActiveWindow first (Reef & Mindful pattern: avoids stale launcher in getWindows()).
+            val activeRoot = try {
+                rootInActiveWindow
+            } catch (_: RuntimeException) {
+                null
+            }
+            val activePkg = nodePackage(activeRoot)
+            if (activePkg.isNotEmpty() && !isSystemOverlayPackage(activePkg)) {
+                root = activeRoot
+                pkg = activePkg
+                windowId = activeRoot?.windowId ?: -1
+                source = "活动根节点"
+                if (windowId >= 0) windowState.remember(windowId, pkg)
+            } else {
+                safeRecycle(activeRoot)
+            }
+
+            // 2) Topmost TYPE_APPLICATION window from getWindows() (handles IME / Toast / gesture bar overlay).
             val appWindow = pickApplicationWindow(windowList)
-            if (appWindow == null && windowList.isNotEmpty() && isSystemShadeCovering(windowList)) {
-                decision("当前为系统遮罩窗口，等待应用窗口")
-                return
-            }
-
-            // 1) Authoritative live root from the topmost TYPE_APPLICATION window.
-            if (appWindow != null) {
-                windowId = appWindow.id
-                root = try {
-                    appWindow.root
-                } catch (_: RuntimeException) {
-                    null
-                }
-                pkg = nodePackage(root)
-                if (pkg.isNotEmpty()) {
-                    source = "窗口根节点"
-                    windowState.remember(windowId, pkg)
-                }
-            }
-
-            // 2) Live rootInActiveWindow fallback (never gated on windowList.isEmpty()).
             if (pkg.isEmpty()) {
-                safeRecycle(root)
-                root = try {
-                    rootInActiveWindow
-                } catch (_: RuntimeException) {
-                    null
+                if (appWindow == null && windowList.isNotEmpty() && isSystemShadeCovering(windowList)) {
+                    decision("当前为系统遮罩窗口，等待应用窗口")
+                    return
                 }
-                val activePkg = nodePackage(root)
-                if (activePkg.isNotEmpty()) {
-                    pkg = activePkg
-                    val activeWinId = root?.windowId ?: -1
-                    if (activeWinId >= 0) windowId = activeWinId
-                    source = "活动根节点"
-                    windowState.remember(windowId, pkg)
+                if (appWindow != null) {
+                    windowId = appWindow.id
+                    val winRoot = try {
+                        appWindow.root
+                    } catch (_: RuntimeException) {
+                        null
+                    }
+                    val winPkg = nodePackage(winRoot)
+                    if (winPkg.isNotEmpty()) {
+                        root = winRoot
+                        pkg = winPkg
+                        source = "窗口根节点"
+                        windowState.remember(windowId, pkg)
+                    } else {
+                        safeRecycle(winRoot)
+                    }
                 }
             }
 
-            // 3) Pruned window-ID cache fallback (when app hides its accessibility hierarchy).
+            // 3) Fresh non-excluded hint from TYPE_WINDOW_STATE_CHANGED / supervised content event
+            //    (catches app launch immediately during HyperOS launch animation while Launcher still lingers).
+            val hintFresh = pendingHintPackage.isNotEmpty() &&
+                nowUptime - pendingHintAtUptime <= LAUNCH_HINT_TTL_MS
+            if ((pkg.isEmpty() || pkg in launcherPackages) && hintFresh) {
+                val hintRule = state.guard.rules[pendingHintPackage]
+                if (hintRule != null && hintRule.enabled && hintRule.scope == GuardScope.APP) {
+                    pkg = pendingHintPackage
+                    source = "启动事件直检"
+                }
+            }
+
+            // 4) Pruned window-ID cache & recent state event fallbacks.
             if (pkg.isEmpty() && windowId >= 0) {
                 pkg = windowState.packageFor(windowId)
                 if (pkg.isNotEmpty()) source = "窗口缓存"
             }
-
-            // 4) Recent TYPE_WINDOW_STATE_CHANGED event fallback.
             if (pkg.isEmpty()) {
                 val recentWin = windowState.recentWindow(nowUptime)
                 if (recentWin >= 0) {
@@ -490,9 +589,9 @@ class FocusAccessibilityService : AccessibilityService() {
             }
 
             action = rule.action
-            if (rule.scope != GuardScope.APP && root == null) {
+            if (rule.scope != GuardScope.APP && root == null && appWindow != null) {
                 root = try {
-                    rootInActiveWindow
+                    appWindow.root
                 } catch (_: RuntimeException) {
                     null
                 }
@@ -571,13 +670,15 @@ class FocusAccessibilityService : AccessibilityService() {
         }
 
         val key = "$pkg/$matchedReason/${action.id}"
-        val isExit = action == GuardAction.HOME || action == GuardAction.BACK
+        val isExit = action == GuardAction.OPEN_FOCUS || action == GuardAction.EXIT_HOME || action == GuardAction.BACK
         val nowElapsed = SystemClock.elapsedRealtime()
         if ((!key.equals(lastActionKey) || (isExit && nowElapsed - lastActionElapsedMs >= EXIT_RETRY_COOLDOWN_MS)) &&
             (action != GuardAction.BACK || windowState.requestBack(nowElapsed))
         ) {
             lastActionKey = key
             lastActionElapsedMs = nowElapsed
+            pendingHintPackage = ""
+            pendingHintAtUptime = 0L
             if (FocusStore.isSupervisionActive(this)) {
                 val result = applyAction(action, pkg, matchedReason)
                 FocusStore.addDiagnostic(this, "$pkg · ${action.label} · $result")
@@ -589,7 +690,9 @@ class FocusAccessibilityService : AccessibilityService() {
         if (action == GuardAction.RECORD) return "已记录"
         var fallbackPrefix = ""
         when (action) {
-            GuardAction.HOME -> {
+            GuardAction.OPEN_FOCUS -> return bringFocusToFront(pkg, reason)
+
+            GuardAction.EXIT_HOME -> {
                 if (performGlobalAction(GLOBAL_ACTION_HOME)) {
                     return "系统已接受返回桌面"
                 }
@@ -627,6 +730,54 @@ class FocusAccessibilityService : AccessibilityService() {
 
         Toast.makeText(this, "专注监督：$reason，请返回学习", Toast.LENGTH_SHORT).show()
         return "${fallbackPrefix}已显示轻度提醒"
+    }
+
+    /**
+     * Directly jumps back to Focus (MainActivity) when a supervised app/page is detected.
+     * Verifies 450ms later whether Focus came to front; if HyperOS/MIUI blocked background pop-up,
+     * falls back to GLOBAL_ACTION_HOME + high-priority reminder so blocking still succeeds.
+     */
+    private fun bringFocusToFront(pkg: String, reason: String): String {
+        val appLabel = resolveAppLabel(pkg)
+        val jumpIntent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_GUARD_REDIRECT
+            putExtra(MainActivity.EXTRA_BLOCKED_APP, appLabel)
+            putExtra(MainActivity.EXTRA_BLOCKED_REASON, reason)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            )
+        }
+        val launched = try {
+            startActivity(jumpIntent)
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
+
+        handler.postDelayed({
+            if (!isConnected || !FocusStore.isSupervisionActive(this)) return@postDelayed
+            val livePkg = resolveLiveForegroundPackageFast()
+            if (livePkg == pkg) {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                FocusStore.addDiagnostic(
+                    this,
+                    "$pkg · 跳回 Focus 被系统后台弹出策略拦截，已降级返回桌面（请在「后台弹出界面」权限中允许 Focus）"
+                )
+                TimerAlertHelper.postGuardAlertNotification(
+                    this,
+                    appLabel,
+                    "$reason · 请开启「后台弹出界面」以自动跳回 Focus"
+                )
+            }
+        }, REDIRECT_VERIFY_DELAY_MS)
+
+        if (launched) return "已直接跳回 Focus"
+        if (performGlobalAction(GLOBAL_ACTION_HOME)) return "跳回 Focus 失败，已降级返回桌面"
+        Toast.makeText(this, "专注监督：$reason，请返回 Focus", Toast.LENGTH_SHORT).show()
+        return "跳回 Focus 失败，已轻度提醒"
     }
 
     private fun resolveAppLabel(pkg: String): String {
@@ -767,9 +918,12 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val CONTENT_THROTTLE_MS = 350L
-        private const val FALLBACK_POLL_INTERVAL_MS = 1500L
-        private const val EXIT_RETRY_COOLDOWN_MS = 2000L
+        private const val CONTENT_THROTTLE_MS = 300L
+        private const val LAUNCH_FOLLOWUP_DELAY_MS = 350L
+        private const val LAUNCH_HINT_TTL_MS = 800L
+        private const val REDIRECT_VERIFY_DELAY_MS = 450L
+        private const val FALLBACK_POLL_INTERVAL_MS = 1200L
+        private const val EXIT_RETRY_COOLDOWN_MS = 1500L
 
         private val SEARCH_ID_REGEX = Regex("search_(root|result_container|result_list|result_recycler)")
         private val RECOMMEND_ID_REGEX = Regex("(recommend|home_recommend|feed)_(root|container|recycler|list)")
@@ -800,6 +954,11 @@ class FocusAccessibilityService : AccessibilityService() {
         fun notifyStateChanged() {
             val svc = instance ?: return
             svc.handler.post { svc.refreshMonitoring() }
+        }
+
+        fun requestHeartbeatCheck() {
+            val svc = instance ?: return
+            svc.handler.post { svc.onHeartbeatFromForegroundService() }
         }
     }
 }

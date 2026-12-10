@@ -164,6 +164,24 @@ object AccessibilityHelper {
         }
     }
 
+    /**
+     * Opens MIUI / HyperOS permission editor directly (for "后台弹出界面" & "自启动"),
+     * falling back gracefully to standard App Details settings on other ROMs.
+     */
+    fun openBackgroundPopupPermissions(context: Context) {
+        val miuiIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+            putExtra("extra_pkgname", context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(miuiIntent)
+            return
+        } catch (_: RuntimeException) {
+            // Not MIUI / HyperOS or blocked -> fall back to App Details
+        }
+        openAppDetails(context)
+    }
+
     fun openNotificationSettings(context: Context) {
         try {
             val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {

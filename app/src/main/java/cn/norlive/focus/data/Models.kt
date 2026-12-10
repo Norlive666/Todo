@@ -21,14 +21,19 @@ enum class GuardScope(val id: String, val label: String) {
 }
 
 enum class GuardAction(val id: String, val label: String) {
-    HOME("home", "立即退出（返回桌面）"),
+    OPEN_FOCUS("open_focus", "直接跳回 Focus（推荐）"),
+    EXIT_HOME("exit_home", "仅返回桌面"),
     BACK("back", "返回上一页"),
     NOTIFY("notify", "系统通知"),
     TOAST("toast", "轻度提醒"),
     RECORD("record", "仅记录");
 
     companion object {
-        fun fromId(id: String?): GuardAction = entries.firstOrNull { it.id == id } ?: HOME
+        fun fromId(id: String?): GuardAction = when (id) {
+            "home", "open_focus" -> OPEN_FOCUS
+            "exit_home" -> EXIT_HOME
+            else -> entries.firstOrNull { it.id == id } ?: OPEN_FOCUS
+        }
     }
 }
 
@@ -98,7 +103,7 @@ data class TimerSnapshot(
 data class AppRule(
     val packageName: String,
     val scope: GuardScope = GuardScope.APP,
-    val action: GuardAction = GuardAction.HOME,
+    val action: GuardAction = GuardAction.OPEN_FOCUS,
     val enabled: Boolean = true,
     val words: String = "",
     val biliShort: Boolean = true,

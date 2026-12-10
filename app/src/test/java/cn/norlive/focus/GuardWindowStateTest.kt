@@ -40,13 +40,18 @@ class GuardWindowStateTest {
     }
 
     @Test
-    fun staleBackgroundContentEventsAreIgnored() {
+    fun staleBackgroundContentEventsAreIgnoredUnlessForegroundIsExcluded() {
         val windows = GuardWindowState()
         windows.observeState(31, "tv.danmaku.bili", 1000)
         windows.enter(31, "tv.danmaku.bili")
 
-        assertFalse(windows.isStaleContentEvent("tv.danmaku.bili", 1200))
-        assertTrue(windows.isStaleContentEvent("com.tencent.mm", 1200))
+        assertFalse(windows.isStaleContentEvent("tv.danmaku.bili", 1200, foregroundIsExcluded = false))
+        assertTrue(windows.isStaleContentEvent("com.tencent.mm", 1200, foregroundIsExcluded = false))
+
+        // After returning to Launcher (excluded), warm-resuming a supervised app must NOT be treated as stale.
+        windows.observeState(4, "com.miui.home", 1500)
+        windows.enter(4, "com.miui.home")
+        assertFalse(windows.isStaleContentEvent("tv.danmaku.bili", 1800, foregroundIsExcluded = true))
     }
 
     @Test
