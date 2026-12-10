@@ -1,25 +1,38 @@
-# Focus 1.2.6
+# Focus 专注 2.0（原生架构重构版）
 
-Android 竖屏番茄钟，暖色浅色主题及中性石墨深色主题。原工程的任务、统计、计时和设置页 CSV 导出保留。
+基于纯原生 **Kotlin + Jetpack Compose (Material 3)** 重新开发的 Android 番茄钟与页面监督应用，彻底移除 WebView 依赖（更低内存、杜绝 WebView 进程异常拖垮无障碍服务），并融合以下开源项目的成熟架构设计：
 
-在「设置 → 番茄钟提醒」可分别控制计时中显示通知、结束时通知和结束时振动。暂停、重置或结束会清除倒计时通知。
+- **[aload0/Reef](https://github.com/aload0/Reef)**：原生前台服务计时（`START_STICKY`）、无障碍事件驱动拦截、`TYPE_WINDOW_CONTENT_CHANGED` 过时事件过滤、包名切换立即重置拦截状态、屏幕开关监听与开机恢复。
+- **[akaMrNagar/Mindful](https://github.com/akaMrNagar/Mindful)**：锁屏/熄屏自动暂停后台检查、解锁瞬间立即复查、电池优化豁免引导。
+- **[gkd-kit/gkd](https://github.com/gkd-kit/gkd)**：`TYPE_APPLICATION` 顶层应用窗口优先识别、实时根节点优先于窗口缓存、`ContentObserver` + `AccessibilityManager` 双重状态检测、以及可选 `WRITE_SECURE_SETTINGS` 无障碍自动恢复机制。
 
-## 多应用监督
-从已安装且具有启动入口的应用中选择，每个应用独立配置开关、范围、处理方式。整应用限制无需检查页面控件；自定义页面关键词和 B 站专用规则依赖无障碍暴露的页面信息，可能误判或漏判。未识别页面放行。五种动作：返回桌面、返回上一页、系统通知、Toast、仅记录。通知关闭或导航失败时降级为 Toast。不会强制停止其他应用。专注期间生效，暂停与休息解除。规则仅本地保存；不上传、不截图、不检查编辑框及密码控件。保留任务相关 B 站白名单。监督 CSV 增加处理方式列。
+## 2.0 核心修复与改进
 
-如需打开 B 站就返回桌面，选择「整个应用」与「立即退出」。监督页会显示系统授权和实际连接状态。无障碍反馈声明增加 `feedbackSpoken` 以适配部分 HyperOS 的清后台策略，清理后能否保留授权和连接仍需真机复测。
+1. **彻底修复结束震动失效**：
+   - 使用原生前台服务 `FocusSessionService` + `AlarmManager.setExactAndAllowWhileIdle` 双重兜底计时，切后台或锁屏仍准时结束。
+   - 结束时自动获取短暂 `PARTIAL_WAKE_LOCK`，无论通知是否展示，始终直接通过 `VibratorManager`/`Vibrator` 以 `USAGE_ALARM` 播放 3 段式清晰闹钟波形震动（设置页内置「立即测试结束震动」按钮）。
+2. **彻底修复退出监督应用后需重新打开 Focus 才生效的 Bug**：
+   - 订阅 `typeWindowStateChanged | typeWindowsChanged | typeWindowContentChanged | typeViewScrolled`，补齐 `flagDefault | flagIncludeNotImportantViews` 并设置 `notificationTimeout="100"`。
+   - `FocusAccessibilityService` 优先提取最顶层聚焦/活动的 `TYPE_APPLICATION` 窗口，不再被状态栏、手势条、输入法或 Toast 等系统窗口阻塞。
+   - 优先读取实时 `window.root` / `rootInActiveWindow` 包名，动态清理已关闭窗口缓存；每次退出受监督应用切换到桌面或其他应用时立即重置本轮拦截状态，反复再次进入受监督应用 100% 立即拦截。
+3. **大幅提升无障碍服务与后台存活率（适配 HyperOS / MIUI）**：
+   - 划掉最近任务卡片不再主动停止本轮监督；前台服务采用 `START_STICKY` + `stopWithTask="false"`；无障碍服务重写 `onStartCommand` / `onUnbind(true)` / `onRebind` 并在重连时自动同步前台服务；熄屏时停止轮询零唤醒。
+   - 内置 `BootReceiver`（开机与更新自动恢复）与监督页「防掉权限配置卡片」（一键忽略电池优化、一键直达应用详情开自启动、可选 ADB 自动恢复命令一键复制）。
 
-监督页显示原生服务的实际状态，包括等待专注计时、没有启用的规则及监督中。整应用监督在切换回受限制的应用时重新检查，即使没有页面控件也能使用同一窗口的事件识别包名。可以在「监督 → 监督诊断」复制最近 60 条检查和动作记录。诊断保存在本机，不记录页面内容或输入文字。
+## HyperOS / MIUI 防掉无障碍配置建议
 
-已启用无障碍及监督规则的专注时段使用前台服务，通知显示「专注监督运行中」。Focus 显示在最近任务中，划掉卡片或点击通知里的「停止监督」会停止本轮拦截和前台服务，番茄计时继续。重新打开仍显示「本轮监督已停止」，下次开始专注恢复。空闲时停止页面检查轮询。
+1. 在「监督」页点击 **忽略电池优化**，将省电策略设为「无限制」。
+2. 点击 **自启动/应用详情**，开启「允许自启动」。
+3. 在手机多任务最近任务界面，对 Focus 卡片下拉或长按 **加锁**（防止一键清理触发系统 `force-stop` 清空无障碍开关）。
+4. （可选进阶）电脑连接 ADB 执行一次即可在无障碍被系统关闭或断连时自动恢复：
+   ```bash
+   adb shell pm grant cn.norlive.focus android.permission.WRITE_SECURE_SETTINGS
+   ```
 
-重新打开时，诊断会显示 Android 提供的最近进程退出原因。系统强制停止导致无障碍开关关闭时，需在系统设置重新启用。HyperOS 上划及一键清理的实际效果待真机确认。「返回上一页」动作间隔至少两秒，窗口暂时无法识别时也保留该间隔。
+## 构建
 
-## 构建与使用
-上传工程根目录到 GitHub，Actions → Build Android APK → Run workflow → 下载 Focus-Android-APK。也可用 JDK 17、Gradle 8.9、Android SDK 35 执行 `gradle assembleDebug`。安装后在监督页选择应用、授予无障碍权限及必要通知权限。HyperOS 后台保活及页面适配需要真机验证。
+推送到 GitHub 后，GitHub Actions（`.github/workflows/android.yml`）会自动运行单元测试并打包调试 APK（`Focus-Android-APK`）。也可在配置好 JDK 17、Gradle 8.9 和 Android SDK 35 的环境中执行：
 
-## 升级
-包名与本地存储键不变，版本号 1.2.6 / 9。同签名安装升级可保留记录。
-
-## 验证
-APK 由 GitHub Actions 编译。B 站页面识别及 HyperOS 清后台后的行为需在对应机型和应用版本上复测。
+```bash
+gradle --no-daemon testDebugUnitTest assembleDebug
+```

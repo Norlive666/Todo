@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Focus 专注</string>
+    <string name="accessibility_service_label">Focus 专注监督</string>
+    <string name="supervision_description">仅在番茄专注计时运行期间识别所选分心应用或页面，用于本地提醒、返回上一页或返回桌面。不截图、不读取密码与输入框、不上传任何数据。</string>
+</resources>
