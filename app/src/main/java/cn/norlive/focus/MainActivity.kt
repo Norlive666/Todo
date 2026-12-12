@@ -18,7 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import cn.norlive.focus.data.FocusStore
-import cn.norlive.focus.timer.FocusSessionService
+import cn.norlive.focus.timer.TimerAlarmReceiver
 import cn.norlive.focus.timer.TimerAlertHelper
 import cn.norlive.focus.ui.FocusApp
 import java.nio.charset.StandardCharsets
@@ -177,9 +177,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         FocusStore.execute(this) {
-            FocusStore.completeTimerIfDue(it)
-            FocusSessionService.sync(it)
-            cn.norlive.focus.widget.FocusWidget.refresh(it, FocusStore.state.value)
+            TimerAlarmReceiver.reconcile(it)
         }
         statusRefreshToken++
     }

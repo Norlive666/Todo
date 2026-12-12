@@ -1,11 +1,25 @@
-# Focus 专注 3.3.0
+# Focus 专注 3.3.1
 
-基于 Norlive666/Todo 的 2.2.1（eb72c28d），整合 2.3 至 3.3 的功能。Android 8.0 及以上，原生 Kotlin、Compose、Room。工程包含音频资源、测试和 GitHub Actions，不包含 APK 或签名密钥。
+基于 Norlive666/Todo 的 3.3.0（e0545e30），修复后台到期和通知显示，换用 D 款双番茄图标。Android 8.0 及以上，原生 Kotlin、Compose、Room。工程包含音频资源、测试和 GitHub Actions，不包含 APK 或签名密钥。
 
-## 从 2.2.1 更新
+## 3.3.1 后台计时
+
+- 锁屏通知的倒计时不再由会倒走的系统 Chronometer 绘制。亮屏显示剩余时间，熄屏显示计划结束时间，正计时保持原样。
+- Android 13 起按专用计时器声明 USE_EXACT_ALARM。Android 12 和 12L 若未授权，计时页会显示精确闹钟设置入口。无权限时仍保留普通闹钟，但可能延迟。
+- 对有声音或震动的结束提醒优先使用系统闹钟。锁屏上可能出现下一次闹钟时间。关闭铃声与震动时优先使用精确空闲闹钟。服务无需整轮持有唤醒锁。
+- 闹钟、前台服务和页面使用同一到期判断。过早回调会重新安排，过期回调不能结束新一轮。记录写入和下一阶段状态使用同一事务。短时间数据库异常时，仍在运行的前台服务会重试。
+- D 款使用白色背景，一大一小两颗红橙切面番茄以弧形绿藤相连。系统主题图标和通知图标使用单色版本。
+
+## 锁屏验收
+
+先关闭自动进入下一阶段，将专注时间设为 1 分钟，打开结束通知和震动。启动后按 Home 再锁屏，等 70 秒后检查结束提醒和统计，应只新增 1 条 60 秒记录，并停在下一阶段。再打开自动进入下一阶段，检查是否切到休息；暂停或重置后的旧闹钟不能结束新一轮。用同一流程验证关闭常驻通知和环境音的情况。
+
+在干净的测试模拟器中运行 BackgroundExpiryTest 可单独检查无 Activity、无前台服务时系统闹钟到期能否落库。此用例需要精确闹钟权限并会创建测试记录，约需 66 秒。仅在测试设备使用 connectedDebugAndroidTest。
+
+## 从 3.3.0 或 2.2.1 更新
 
 1. 在旧版「设置 → 数据导入与导出」导出完整 JSON，核对文件已保存。建议先完成正在运行的计时。CSV 只用于统计，无法完整恢复任务、暂停区间和设置。
-2. 包名和签名相同的覆盖更新会在首次打开时自动迁移。原版 SharedPreferences 保留，首次导入使用单个数据库事务，后续仅读取 Room。
+2. 包名和签名相同的 3.3.0 可直接覆盖升级，数据库结构未变。2.2.1 会在首次打开时自动迁移。原版 SharedPreferences 保留，首次导入使用单个数据库事务，后续仅读取 Room。
 3. 测试包为 cn.norlive.focus.preview，正式包为 cn.norlive.focus。不同的包名之间需手动导入 JSON。测试构建默认使用临时调试密钥，签名可能随运行环境变化。若提示签名冲突，先确认旧版 JSON 在外部可读，再处理旧安装。不要在没有备份时清除旧数据。
 4. 手动导入会合并任务和记录并采用备份中的设置，不恢复旧的运行中会话。3.3 备份不能用 2.2.1 直接读取。旧记录缺少分类时按未分类处理。
 
@@ -37,23 +51,23 @@ gradle --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest
 gradle --no-daemon connectedDebugAndroidTest
 ```
 
-上传时保留隐藏目录 .github，确保 app、settings.gradle 与 .github 直接位于仓库根目录。推送 main、master 或 fix/*，或手动运行 Build Android APK。工作流运行 JVM 测试，构建预览 APK 及测试 APK。下载 Artifacts 下的 Focus-3.3.0-preview，解压得到 app-debug.apk。
+上传时保留隐藏目录 .github，确保 app、settings.gradle 与 .github 直接位于仓库根目录。推送 main、master 或 fix/*，或手动运行 Build Android APK。工作流运行 JVM 测试，构建预览 APK 及测试 APK。下载 Artifacts 下的 Focus-3.3.1-preview，解压得到 app-debug.apk。
 
-如使用增量补丁，在原仓库 2.2.1 的干净工作区中执行下列命令。请将路径换成下载位置，完整源码和补丁任选一种。
+如使用增量补丁，在原仓库 3.3.0 的干净工作区中执行下列命令。请将路径换成下载位置，完整源码和补丁任选一种。
 
 ```bash
-git switch -c fix/focus-3.3.0
-git apply --check ../Focus-3.3.0.patch
-git apply --index ../Focus-3.3.0.patch
-git commit -m "Focus 3.3.0"
-git push -u origin fix/focus-3.3.0
+git switch -c fix/focus-3.3.1
+git apply --check ../Focus-3.3.1.patch
+git apply --index ../Focus-3.3.1.patch
+git commit -m "Focus 3.3.1"
+git push -u origin fix/focus-3.3.1
 ```
 
-正式签名沿用 2.2.1 的配置。使用自己的未公开发布密钥，在 GitHub Actions Secrets 中设置 FOCUS_KEYSTORE_BASE64、FOCUS_STORE_PASSWORD、FOCUS_KEY_ALIAS、FOCUS_KEY_PASSWORD。main 非 PR 构建会额外生成 Focus-3.3.0-release。本地用签名文件绝对路径 FOCUS_STORE_FILE 配合其余三项配置。不要使用此前已公开的密钥。
+正式签名沿用 2.2.1 的配置。使用自己的未公开发布密钥，在 GitHub Actions Secrets 中设置 FOCUS_KEYSTORE_BASE64、FOCUS_STORE_PASSWORD、FOCUS_KEY_ALIAS、FOCUS_KEY_PASSWORD。main 非 PR 构建会额外生成 Focus-3.3.1-release。本地用签名文件绝对路径 FOCUS_STORE_FILE 配合其余三项配置。不要使用此前已公开的密钥。
 
 ## 实现与验证范围
 
 - FocusRepository 负责 Room 任务表、记录表和状态快照，正常结束一轮只追加该条历史。备份编解码、计时规则、分日统计及音频控制分开维护。界面和组件共用计时状态与同一存储层。
-- 小组件和通知使用系统 Chronometer。界面只有可见的时钟刷新秒数，正计时按时间差计算，不安排每秒后台任务。计时基于系统时间，手动调整时间可能影响当前一轮。
+- 小组件和正计时通知继续使用系统 Chronometer。锁屏倒计时在熄屏时不逐秒刷新。计时基于系统时间，手动调整时间可能影响当前一轮。
 - 旧版没有暂停区间的记录按实际时长占时间跨度的比例拆分。历史分类按开始计时时的任务分类保留。热力图使用本地日期。
-- 交付时完成了 Kotlin 语法、XML、音频和本地逻辑检查。当前环境无 Android SDK，真实 Room、设备音频路由、通知、横屏和桌面组件仍需 Android 构建与设备验证。StorageTest 包含设备端 Room 迁移与追加测试，普通 Actions 构建不自动启动模拟器。
+- 本次在主机执行了 DeadlineCases，包括晚到 11 秒、提前回调、暂停、重复事件和自动切换。当前环境没有 Android SDK，尚未执行 Android 构建、设备测试或系统休眠测试。

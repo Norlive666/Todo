@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionRulesTest {
+    @Test fun backgroundDeadlineRegression() = cn.norlive.focus.timer.DeadlineCases.runAll()
     private val timer = TimerSnapshot(startedAtMillis = 1000, endTimeMillis = 61000,
         remainingSeconds = 60, totalSeconds = 60)
 

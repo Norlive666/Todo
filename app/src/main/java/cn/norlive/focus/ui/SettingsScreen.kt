@@ -218,6 +218,7 @@ fun SettingsScreen(
                         ) { Text("系统通知设置") }
                         OutlinedButton(
                             onClick = onOpenExactAlarmSettings,
+                            enabled = !exactAlarmAllowed,
                             modifier = Modifier.weight(1f)
                         ) { Text(if (exactAlarmAllowed) "精确闹钟：已开启" else "开启精确闹钟") }
                     }
@@ -273,7 +274,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                text = "Focus 专注 · 3.3.0",
+                text = "Focus 专注 · 3.3.1",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),

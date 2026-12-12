@@ -6,21 +6,42 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+import cn.norlive.focus.MainActivity
 import cn.norlive.focus.data.FocusStore
+import cn.norlive.focus.data.TimerMode
+import cn.norlive.focus.widget.FocusWidget
 
 class TimerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        val expected = intent.getLongExtra(EXTRA_END_MILLIS, -1L)
+        if (action == ACTION_TIMER_EXPIRED && expected <= 0L) return
         val pending = goAsync()
-        FocusStore.execute(context, { pending.finish() }) { app ->
-            when (intent.action) {
-                ACTION_PAUSE -> FocusStore.pauseTimer(app)
-                ACTION_RESUME -> FocusStore.startTimer(app)
-                ACTION_TIMER_EXPIRED -> {
-                    val endMillis = intent.getLongExtra(EXTRA_END_MILLIS, -1L)
-                    FocusStore.completeTimerIfDue(app, endMillis)
+        // The system's broadcast wake lock does not cover the Room write on our worker.
+        val wake = runCatching {
+            context.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Focus:Expiry")
+                ?.apply { setReferenceCounted(false); acquire(10_000L) }
+        }.getOrNull()
+        val main = Handler(Looper.getMainLooper())
+        FocusStore.execute(context, finished = {
+            // Queue behind the completion alert posted by FocusStore.
+            main.post {
+                try { pending.finish() } finally {
+                    runCatching { if (wake?.isHeld == true) wake.release() }
                 }
             }
-            cn.norlive.focus.widget.FocusWidget.refresh(app, FocusStore.state.value)
+        }) { app ->
+            when (action) {
+                ACTION_PAUSE -> FocusStore.pauseTimer(app)
+                ACTION_RESUME -> FocusStore.startTimer(app)
+                ACTION_TIMER_EXPIRED -> reconcile(app, expected)
+                else -> Unit
+            }
         }
     }
 
@@ -30,35 +51,73 @@ class TimerAlarmReceiver : BroadcastReceiver() {
         const val ACTION_RESUME = "cn.norlive.focus.action.RESUME"
         private const val EXTRA_END_MILLIS = "end_millis"
         private const val ALARM_REQUEST_CODE = 4201
+        private const val TAG = "FocusAlarm"
 
         fun canScheduleExact(context: Context): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-            val am = context.getSystemService(AlarmManager::class.java) ?: return false
-            return am.canScheduleExactAlarms()
+            return context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+        }
+
+        /** Run only through FocusStore's serial command queue. Never let a late alarm clear a new one. */
+        fun reconcile(context: Context, expected: Long = -1L) {
+            val t = FocusStore.state.value.timer
+            when (Deadline.action(t.isRunning, t.isStopwatch, t.endTimeMillis, expected, System.currentTimeMillis())) {
+                Deadline.Action.COMPLETE -> {
+                    if (!FocusStore.completeTimerIfDue(context, t.endTimeMillis)) {
+                        // A clock adjustment may have moved the deadline back into the future.
+                        if (FocusStore.state.value.timer == t) scheduleAlarm(context, t.endTimeMillis)
+                    }
+                    return
+                }
+                Deadline.Action.REARM -> scheduleAlarm(context, t.endTimeMillis)
+                Deadline.Action.IGNORE -> if (expected > 0L) return
+            }
+            FocusSessionService.sync(context)
+            FocusWidget.refresh(context, FocusStore.state.value)
         }
 
         fun scheduleAlarm(context: Context, endMillis: Long) {
-            if (endMillis <= System.currentTimeMillis()) return
+            if (endMillis <= 0L) return
             val am = context.getSystemService(AlarmManager::class.java) ?: return
             val pending = alarmPendingIntent(context, endMillis, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-            try {
-                if (canScheduleExact(context)) {
-                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endMillis, pending)
-                } else {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endMillis, pending)
+            // A very short resumed timer may already have expired during the DB commit.
+            // Scheduling a past trigger delivers it immediately instead of losing the event.
+            val state = FocusStore.state.value
+            val settings = state.settings
+            val audibleOrVibrating = if (state.timer.mode == TimerMode.FOCUS)
+                settings.finishedSound || settings.finishedVibration
+            else settings.breakFinishedSound || settings.breakFinishedVibration
+            if (canScheduleExact(context)) {
+                if (audibleOrVibrating) {
+                    try {
+                        val open = PendingIntent.getActivity(context, 4202,
+                            Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_TIMER),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                        am.setAlarmClock(AlarmManager.AlarmClockInfo(endMillis, open), pending)
+                        return
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "Alarm clock unavailable, trying exact idle alarm", e)
+                    }
                 }
-            } catch (_: SecurityException) {
+                try {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endMillis, pending)
+                    return
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Exact alarm unavailable, using inexact backup", e)
+                }
+            }
+            try {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endMillis, pending)
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "Cannot schedule backup alarm", e)
             }
         }
 
         fun cancelAlarm(context: Context) {
             val am = context.getSystemService(AlarmManager::class.java) ?: return
-            val existing = alarmPendingIntent(context, 0L, PendingIntent.FLAG_NO_CREATE)
-            if (existing != null) {
-                am.cancel(existing)
-                existing.cancel()
-            }
+            val existing = alarmPendingIntent(context, 0L, PendingIntent.FLAG_NO_CREATE) ?: return
+            // Do not invalidate the PendingIntent token. A stale broadcast is checked against Room.
+            runCatching { am.cancel(existing) }.onFailure { Log.w(TAG, "Alarm already gone", it) }
         }
 
         private fun alarmPendingIntent(context: Context, endMillis: Long, flags: Int): PendingIntent? {
@@ -66,12 +125,8 @@ class TimerAlarmReceiver : BroadcastReceiver() {
                 action = ACTION_TIMER_EXPIRED
                 putExtra(EXTRA_END_MILLIS, endMillis)
             }
-            return PendingIntent.getBroadcast(
-                context,
-                ALARM_REQUEST_CODE,
-                intent,
-                flags or PendingIntent.FLAG_IMMUTABLE
-            )
+            return PendingIntent.getBroadcast(context, ALARM_REQUEST_CODE, intent,
+                flags or PendingIntent.FLAG_IMMUTABLE)
         }
     }
 }

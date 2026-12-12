@@ -142,22 +142,18 @@ object TimerAlertHelper {
         val shouldVibrate = if (wasFocus) settings.finishedVibration else settings.breakFinishedVibration
         val shouldPlaySound = if (wasFocus) settings.finishedSound else settings.breakFinishedSound
 
+        var playing = false
         try {
-            if (settings.finishedNotification) {
-                postFinishedNotification(context, wasFocus)
-            }
-            if (shouldVibrate) {
-                vibratePattern(context, forFocus = wasFocus)
-            }
-            if (shouldPlaySound) {
-                playFinishedSound(context, wasFocus, settings)
-            }
+            if (settings.finishedNotification) runCatching { postFinishedNotification(context, wasFocus) }
+            if (shouldVibrate) vibratePattern(context, forFocus = wasFocus)
+            if (shouldPlaySound) playing = playFinishedSound(context, wasFocus, settings)
         } finally {
-            try {
-                if (wakeLock?.isHeld == true) wakeLock.release()
-            } catch (_: RuntimeException) {
-                // Ignore wakeLock release failure
+            // prepareAsync returns before playback. Keep the CPU awake only for
+            // this short cue, with the independent 4 s hard timeout above.
+            val release = Runnable {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
             }
+            if (playing) mainHandler.postDelayed(release, 3000L) else release.run()
         }
     }
 

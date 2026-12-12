@@ -89,7 +89,7 @@ data class TimerSnapshot(
 
     fun liveRemainingSeconds(nowMillis: Long = System.currentTimeMillis()): Int {
         if (!isRunning) return remainingSeconds.coerceAtLeast(0)
-        return ((endTimeMillis - nowMillis + 999L) / 1000L).toInt().coerceAtLeast(0)
+        return cn.norlive.focus.timer.Deadline.seconds(endTimeMillis, nowMillis)
     }
 }
 

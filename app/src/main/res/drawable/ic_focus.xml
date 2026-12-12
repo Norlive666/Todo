@@ -1,12 +1,4 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
- android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108">
- <path android:fillColor="#18262B" android:pathData="M0,0H108V108H0Z"/>
- <path android:fillColor="#FF8267" android:pathData="M54,36 C39,30 27,43 28,58 C29,73 40,81 54,81 C68,81 79,73 80,58 C81,43 69,30 54,36 Z"/>
- <path android:fillColor="#E75540" android:pathData="M30,66 C48,76 68,68 78,48 C85,69 68,83 51,81 Q36,80 30,66Z"/>
- <path android:fillColor="#92E4BF" android:pathData="M54,34 Q42,34 39,26 Q50,23 54,34 M55,34 Q57,22 70,25 Q67,35 55,34"/>
- <path android:strokeColor="#FFF7E5" android:strokeWidth="4.2" android:strokeLineCap="round"
-    android:pathData="M54,42 A15.5,15.5 0,1 1,38.5 57.5"/>
- <path android:strokeColor="#FFF7E5" android:strokeWidth="4.2" android:strokeLineCap="round"
-    android:strokeLineJoin="round" android:pathData="M54,49 V57.5 L61,61"/>
- <path android:fillColor="#FFF7E5" android:pathData="M41.7,44.3 a2.6,2.6 0,1 1,0,5.2 a2.6,2.6 0,1 1,0,-5.2"/>
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_focus_bg" />
+    <item android:drawable="@drawable/ic_focus_fg" />
+</layer-list>

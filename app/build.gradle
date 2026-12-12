@@ -14,8 +14,8 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        versionCode 33
-        versionName '3.3.0'
+        versionCode 34
+        versionName '3.3.1'
     }
 
     def signingPath = System.getenv('FOCUS_STORE_FILE')

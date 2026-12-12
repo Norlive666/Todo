@@ -97,7 +97,7 @@ object FocusStore {
             }
             commitState(prev.copy(settings = nextSettings, timer = nextTimer))
         }
-        FocusSessionService.sync(context)
+        TimerAlarmReceiver.reconcile(context)
     }
 
     fun selectTask(context: Context, taskId: String?) {
@@ -334,16 +334,17 @@ object FocusStore {
             )
         }
 
-        TimerAlarmReceiver.cancelAlarm(context)
-        main.post { TimerAlertHelper.notifyTimerFinished(
-            context = context,
-            wasFocus = completedMode == TimerMode.FOCUS,
-            settings = alertSettings
-        ) }
-        if (autoStartedEnd > 0L) {
-            TimerAlarmReceiver.scheduleAlarm(context, autoStartedEnd)
-            FocusSessionService.startOrUpdate(context)
-        } else {
+        // State is already durable. Update or remove the ongoing notification even
+        // when an alarm provider or an individual reminder fails.
+        main.post {
+            runCatching {
+                TimerAlertHelper.notifyTimerFinished(context, completedMode == TimerMode.FOCUS, alertSettings)
+            }.onFailure { android.util.Log.e("FocusStore", "Alert failed", it) }
+        }
+        try {
+            if (autoStartedEnd > 0L) TimerAlarmReceiver.scheduleAlarm(context, autoStartedEnd)
+            else TimerAlarmReceiver.cancelAlarm(context)
+        } finally {
             FocusSessionService.sync(context)
         }
         return true
@@ -493,7 +494,7 @@ object FocusStore {
                 )
             )
         }
-        FocusSessionService.sync(context)
+        TimerAlarmReceiver.reconcile(context)
         return ImportResult(
             importedRecords = importedRecords,
             skippedDuplicates = skippedRecords,

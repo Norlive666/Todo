@@ -1,9 +1,11 @@
 package cn.norlive.focus.data
 
+import cn.norlive.focus.timer.Deadline
+
 data class FocusSpan(val start: Long, val end: Long)
 
 fun TimerSnapshot.due(now: Long, expected: Long = -1L): Boolean =
-    !isStopwatch && isRunning && endTimeMillis <= now && (expected <= 0L || endTimeMillis == expected)
+    Deadline.action(isRunning, isStopwatch, endTimeMillis, expected, now) == Deadline.Action.COMPLETE
 
 fun TimerSnapshot.activeThrough(now: Long): List<FocusSpan> {
     if (isStopwatch) return if (runningSince > 0 && now > runningSince)

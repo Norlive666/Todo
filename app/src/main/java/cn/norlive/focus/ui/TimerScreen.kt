@@ -103,7 +103,7 @@ private fun Dial(t: TimerSnapshot, accent: Color, goal: Int, full: () -> Unit) {
 }
 
 @Composable
-fun TimerScreen(state: AppState, date: LocalDate, notifications: Boolean, toggle: () -> Unit,
+fun TimerScreen(state: AppState, date: LocalDate, notifications: Boolean, exact: Boolean, toggle: () -> Unit,
                 select: (String?) -> Unit, full: () -> Unit, feedback: () -> Unit,
                 submit: ((Context) -> Unit) -> Unit) {
     val context = LocalContext.current
@@ -164,6 +164,11 @@ fun TimerScreen(state: AppState, date: LocalDate, notifications: Boolean, toggle
                         }
                     }
                 }
+            }
+        }
+        if (!exact && !t.isStopwatch) item {
+            TextButton(onClick = { TimerAlertHelper.openExactAlarmSettings(context) }) {
+                Text("锁屏后提醒可能延迟，点此开启精确闹钟")
             }
         }
         item { Dial(t, accent, s.goalMinutes,full) }

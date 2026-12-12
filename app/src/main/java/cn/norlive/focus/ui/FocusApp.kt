@@ -133,7 +133,7 @@ fun FocusApp(
                 transitionSpec = { (fadeIn(tween(180)) + slideInVertically { it/30 }) togetherWith fadeOut(tween(110)) },
                 label = "page") { page ->
                 when (page) {
-                    0 -> TimerScreen(state, date, notifications, toggle, select, { full = true }, feedback, submit)
+                    0 -> TimerScreen(state, date, notifications, exact, toggle, select, { full = true }, feedback, submit)
                     1 -> TasksScreen(state, select, feedback, submit) { tab = 0 }
                     2 -> StatsScreen(state, date)
                     else -> SettingsScreen(state, exact, set,
