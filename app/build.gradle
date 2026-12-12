@@ -12,25 +12,29 @@ android {
         applicationId 'cn.norlive.focus'
         minSdk 26
         targetSdk 34
-        versionCode 14
-        versionName '2.2.0'
+        versionCode 15
+        versionName '2.2.1'
     }
 
+    def signingPath = System.getenv('FOCUS_STORE_FILE')
     signingConfigs {
-        debug {
-            storeFile file('focus-debug.keystore')
-            storePassword 'focusdebug'
-            keyAlias 'focusdebug'
-            keyPassword 'focusdebug'
+        if (signingPath) {
+            privateRelease {
+                storeFile file(signingPath)
+                storePassword System.getenv('FOCUS_STORE_PASSWORD')
+                keyAlias System.getenv('FOCUS_KEY_ALIAS')
+                keyPassword System.getenv('FOCUS_KEY_PASSWORD')
+            }
         }
     }
-
     buildTypes {
         debug {
-            signingConfig signingConfigs.debug
+            applicationIdSuffix '.preview'
+        }
+        release {
+            if (signingPath) signingConfig signingConfigs.privateRelease
         }
     }
-
     buildFeatures {
         compose true
     }
@@ -54,6 +58,7 @@ android {
 dependencies {
     implementation 'androidx.core:core-ktx:1.15.0'
     implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
 

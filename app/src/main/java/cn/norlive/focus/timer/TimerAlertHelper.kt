@@ -10,8 +10,11 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.RingtoneManager
-import android.media.ToneGenerator
+import android.media.AudioDeviceInfo
+import android.media.AudioRouting
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -147,7 +150,7 @@ object TimerAlertHelper {
                 vibratePattern(context, forFocus = wasFocus)
             }
             if (shouldPlaySound) {
-                playFinishedSound(context)
+                playFinishedSound(context, wasFocus, settings.headphonesOnly)
             }
         } finally {
             try {
@@ -161,7 +164,8 @@ object TimerAlertHelper {
     fun testVibration(context: Context, forFocus: Boolean = true): Boolean =
         vibratePattern(context, forFocus)
 
-    fun testSound(context: Context): Boolean = playFinishedSound(context)
+    fun testSound(context: Context, focus: Boolean, headphonesOnly: Boolean) =
+        playFinishedSound(context, focus, headphonesOnly)
 
     @Suppress("DEPRECATION")
     fun vibratePattern(context: Context, forFocus: Boolean): Boolean {
@@ -205,84 +209,79 @@ object TimerAlertHelper {
         }
     }
 
-    /**
-     * Uses AudioAttributes.USAGE_MEDIA (instead of USAGE_ALARM) so audio routes EXCLUSIVELY
-     * to Bluetooth/wired headphones when connected — never leaking out of the phone speaker.
-     * Plays through the speaker normally when no headphones are connected.
-     */
-    fun playFinishedSound(context: Context): Boolean {
-        releaseActivePlayer()
-        val appCtx = context.applicationContext
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        if (uri != null) {
-            val player = MediaPlayer()
-            try {
-                player.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                player.setDataSource(appCtx, uri)
-                player.isLooping = false
-                player.setOnCompletionListener { mp ->
-                    if (activePlayer === mp) activePlayer = null
-                    safeRelease(mp)
-                }
-                player.setOnErrorListener { mp, _, _ ->
-                    if (activePlayer === mp) activePlayer = null
-                    safeRelease(mp)
-                    true
-                }
-                player.prepare()
-                activePlayer = player
-                player.start()
-                // Guard against long custom notification tones playing forever.
-                mainHandler.postDelayed({
-                    if (activePlayer === player) {
-                        activePlayer = null
-                        safeRelease(player)
-                    }
-                }, 3500L)
-                return true
-            } catch (_: Exception) {
-                safeRelease(player)
+    private var cleanup: (() -> Unit)? = null
+
+    private fun AudioDeviceInfo?.isHeadset() = when (this?.type) {
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID -> true
+        else -> false
+    }
+
+    // Connected devices alone do not tell us the current route. Start muted in
+    // private mode, check the live output, then stop on any unexpected handoff.
+    private fun playFinishedSound(context: Context, focus: Boolean, privateMode: Boolean): Boolean {
+        cleanup?.invoke()
+        val app = context.applicationContext
+        val audio = app.getSystemService(AudioManager::class.java) ?: return false
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return false
+        if (privateMode && audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.isHeadset() }) return false
+        val player = runCatching { MediaPlayer() }.getOrNull() ?: return false
+        activePlayer = player
+        var wasHeadset = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (activePlayer === player) cleanup?.invoke()
             }
         }
-
-        // Fallback short chime on STREAM_MUSIC (also strictly respects headphone routing).
-        return try {
-            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
-            tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 420)
-            mainHandler.postDelayed({
-                try {
-                    tone.release()
-                } catch (_: RuntimeException) {
-                    // Ignore
+        val listener = AudioRouting.OnRoutingChangedListener { route ->
+            if (activePlayer === player) {
+                val headset = route.routedDevice.isHeadset()
+                if (!headset && (privateMode || wasHeadset)) cleanup?.invoke()
+                else if (headset) {
+                    wasHeadset = true
+                    player.setVolume(1f, 1f)
                 }
-            }, 600L)
+            }
+        }
+        fun release() {
+            if (activePlayer !== player) return
+            activePlayer = null
+            cleanup = null
+            runCatching { app.unregisterReceiver(receiver) }
+            runCatching { player.removeOnRoutingChangedListener(listener) }
+            runCatching { player.release() }
+        }
+        cleanup = { release() }
+        return try {
+            ContextCompat.registerReceiver(app, receiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+            player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            val res = if (focus) R.raw.focus_done else R.raw.break_done
+            app.resources.openRawResourceFd(res).use { fd ->
+                requireNotNull(fd)
+                player.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
+            }
+            if (privateMode) player.setVolume(0f, 0f)
+            player.addOnRoutingChangedListener(listener, mainHandler)
+            player.setOnCompletionListener { release() }
+            player.setOnErrorListener { _, _, _ -> release(); true }
+            player.setOnPreparedListener { mp ->
+                if (activePlayer === mp) {
+                    runCatching {
+                        mp.start()
+                        wasHeadset = mp.routedDevice.isHeadset()
+                        if (privateMode && wasHeadset) mp.setVolume(1f, 1f)
+                    }.onFailure { release() }
+                }
+            }
+            player.prepareAsync()
+            mainHandler.postDelayed({ release() }, 4000L)
             true
-        } catch (_: RuntimeException) {
+        } catch (_: Exception) {
+            release()
             false
-        }
-    }
-
-    private fun releaseActivePlayer() {
-        val current = activePlayer
-        activePlayer = null
-        if (current != null) safeRelease(current)
-    }
-
-    private fun safeRelease(player: MediaPlayer) {
-        try {
-            if (player.isPlaying) player.stop()
-        } catch (_: IllegalStateException) {
-            // Ignore
-        }
-        try {
-            player.release()
-        } catch (_: RuntimeException) {
-            // Ignore
         }
     }
 

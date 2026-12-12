@@ -1,6 +1,17 @@
 package cn.norlive.focus.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,16 +79,36 @@ fun TimerScreen(
     val remaining = timer.liveRemainingSeconds(nowMillis)
     val total = timer.totalSeconds.coerceAtLeast(1)
     val progress = (1f - remaining.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-    val pendingTasks = state.tasks.filter { !it.done }
+    val pendingTasks = remember(state.tasks) { state.tasks.filter { !it.done } }
+    val counts = remember(state.records) { state.records.groupingBy { it.taskId }.eachCount() }
+    var pendingChange by remember(timer.mode, timer.startedAtMillis) { mutableStateOf<TimerMode?>(null) }
+    pendingChange?.let { target ->
+        val reset = target == timer.mode
+        AlertDialog(
+            onDismissRequest = { pendingChange = null },
+            title = { Text(if (reset) "重置本轮？" else "切换到" + target.label + "？") },
+            text = { Text("当前进度将清空，本轮不会计入统计。") },
+            dismissButton = { TextButton(onClick = { pendingChange = null }) { Text("保留进度") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingChange = null
+                    if (FocusStore.state.value.timer == timer) {
+                        if (reset) onReset() else onSwitchMode(target)
+                    }
+                }) { Text(if (reset) "重置" else "切换") }
+            }
+        )
+    }
     val todayStart = FocusStore.startOfDaysAgo(0)
-    val completedToday = state.records.count { it.endMillis >= todayStart }
-    val currentTaskName = if (timer.isStarted) {
+    val completedToday = remember(state.records, todayStart) { state.records.count { it.endMillis >= todayStart } }
+    val currentTaskName = if (timer.mode != TimerMode.FOCUS) timer.mode.label else if (timer.isStarted) {
         timer.activeTaskName.ifBlank { "自由专注" }
     } else {
         state.tasks.firstOrNull { it.id == state.selectedTaskId && !it.done }?.name ?: "自由专注"
     }
-    val dateHeader = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(nowMillis))
-    val currentRound = state.cycleCount % state.settings.roundsBeforeLongBreak.coerceAtLeast(1) + 1
+    val dateHeader = remember(todayStart) { SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(todayStart)) }
+    val rounds = state.settings.roundsBeforeLongBreak.coerceAtLeast(1)
+    val currentRound = (state.cycleCount - if (timer.mode == TimerMode.FOCUS) 0 else 1).coerceAtLeast(0) % rounds + 1
 
     LazyColumn(
         modifier = Modifier
@@ -92,7 +123,7 @@ fun TimerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(
                         text = "今日专注",
                         style = MaterialTheme.typography.headlineMedium,
@@ -109,7 +140,7 @@ fun TimerScreen(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = "第 $currentRound 轮",
+                        text = "$currentRound / $rounds 轮",
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -137,7 +168,7 @@ fun TimerScreen(
                         TimerMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = timer.mode == mode,
-                                onClick = { if (timer.mode != mode) onSwitchMode(mode) },
+                                onClick = { if (timer.mode != mode) { if (timer.isStarted) pendingChange = mode else onSwitchMode(mode) } },
                                 label = { Text(mode.label) }
                             )
                         }
@@ -146,9 +177,13 @@ fun TimerScreen(
                     Spacer(Modifier.height(20.dp))
 
                     val ringTrack = MaterialTheme.colorScheme.surfaceVariant
-                    val ringActive = MaterialTheme.colorScheme.primary
+                    val ringActive by animateColorAsState(when (timer.mode) {
+                        TimerMode.FOCUS -> MaterialTheme.colorScheme.primary
+                        TimerMode.SHORT_BREAK -> if (state.settings.darkTheme) Color(0xFF75DCC0) else Color(0xFF19775E)
+                        TimerMode.LONG_BREAK -> if (state.settings.darkTheme) Color(0xFF9EBBFF) else Color(0xFF4266AA)
+                    }, label = "modeColor")
                     Box(
-                        modifier = Modifier.size(216.dp),
+                        modifier = Modifier.widthIn(max = 278.dp).fillMaxWidth().aspectRatio(1f),
                         contentAlignment = Alignment.Center
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -177,13 +212,18 @@ fun TimerScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = FocusSessionService.formatClock(remaining),
-                                fontSize = 46.sp,
+                                fontSize = if (remaining >= 6000) 40.sp else 48.sp,
+                                maxLines = 1,
+                                style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = currentTaskName,
+                                modifier = Modifier.fillMaxWidth(.72f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
@@ -203,7 +243,7 @@ fun TimerScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(28.dp)
                         ) {
                             Icon(
                                 imageVector = if (timer.isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -214,15 +254,15 @@ fun TimerScreen(
                                 text = when {
                                     timer.isRunning -> "暂停"
                                     timer.isStarted -> "继续"
-                                    else -> "开始专注"
+                                    else -> "开始" + timer.mode.label
                                 },
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         OutlinedButton(
-                            onClick = onReset,
+                            onClick = { if (timer.isStarted) pendingChange = timer.mode else onReset() },
                             modifier = Modifier.height(48.dp),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(28.dp)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
@@ -280,7 +320,7 @@ fun TimerScreen(
             }
         } else {
             items(pendingTasks, key = { it.id }) { task ->
-                val doneCount = state.records.count { it.taskId == task.id }
+                val doneCount = counts[task.id] ?: 0
                 val selected = state.selectedTaskId == task.id
                 TaskRowCard(
                     task = task,
@@ -332,7 +372,7 @@ internal fun TaskRowCard(
                 )
                 Text(
                     text = "$completedPomodoros / ${task.estimatedPomodoros} 个番茄" +
-                        if (selected) " · 当前任务" else "",
+                        if (selected) " · 已选" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.norlive.focus.data.AppState
 import cn.norlive.focus.data.FocusStore
+import cn.norlive.focus.data.secondsIn
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -50,47 +51,28 @@ private data class ChartBar(
 fun StatsScreen(state: AppState) {
     var periodDays by remember { mutableIntStateOf(7) } // 1 = today (hourly), 7 = week, 30 = month
     val since = FocusStore.startOfDaysAgo(periodDays - 1)
-    val filteredRecords = state.records.filter { it.endMillis >= since }
-    val totalSeconds = filteredRecords.sumOf { it.durationSeconds }
-
-    val dayKeyFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.CHINA) }
-    val shortDateFmt = remember { SimpleDateFormat("MM-dd", Locale.CHINA) }
+    val until = FocusStore.startOfDaysAgo(0).let {
+        java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+            .plusDays(1).toInstant().toEpochMilli()
+    }
+    val filteredRecords = remember(state.records, since, until) {
+        state.records.filter { it.endMillis > since && it.endMillis <= until }
+    }
+    val totalSeconds = remember(filteredRecords, since, until) {
+        filteredRecords.sumOf { it.secondsIn(since, until) }.roundToInt()
+    }
     val dateTimeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
-
-    val bars = remember(filteredRecords, periodDays) {
-        if (periodDays == 1) {
-            // Today: 12 two-hour slots (00-02 .. 22-24) for a clean, readable hourly distribution.
-            val buckets = FloatArray(12)
-            val cal = Calendar.getInstance()
-            for (r in filteredRecords) {
-                cal.timeInMillis = r.endMillis
-                val slot = (cal.get(Calendar.HOUR_OF_DAY) / 2).coerceIn(0, 11)
-                buckets[slot] += r.durationSeconds / 60f
-            }
-            (0 until 12).map { slot ->
-                ChartBar(
-                    label = String.format(Locale.US, "%02d:00", slot * 2),
-                    minutes = buckets[slot]
-                )
-            }
-        } else {
-            val list = mutableListOf<ChartBar>()
-            val cal = Calendar.getInstance()
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            cal.add(Calendar.DAY_OF_YEAR, -(periodDays - 1))
-            repeat(periodDays) {
-                val key = dayKeyFmt.format(cal.time)
-                val shortLabel = shortDateFmt.format(cal.time)
-                val mins = filteredRecords
-                    .filter { dayKeyFmt.format(Date(it.endMillis)) == key }
-                    .sumOf { it.durationSeconds } / 60f
-                list.add(ChartBar(label = shortLabel, minutes = mins))
-                cal.add(Calendar.DAY_OF_YEAR, 1)
-            }
-            list
+    val bars = remember(filteredRecords, periodDays, since) {
+        val zone = java.time.ZoneId.systemDefault()
+        val start = java.time.Instant.ofEpochMilli(since).atZone(zone).toLocalDate()
+        val hourly = periodDays == 1
+        fun boundary(index: Int) = (if (hourly) start.atStartOfDay().plusHours(index * 2L)
+            else start.plusDays(index.toLong()).atStartOfDay()).atZone(zone).toInstant().toEpochMilli()
+        val fmt = SimpleDateFormat(if (hourly) "HH:mm" else "MM-dd", Locale.CHINA)
+        List(if (hourly) 12 else periodDays) { idx ->
+            val from = boundary(idx)
+            val to = boundary(idx + 1)
+            ChartBar(fmt.format(Date(from)), (filteredRecords.sumOf { it.secondsIn(from, to) } / 60).toFloat())
         }
     }
 
@@ -318,7 +300,7 @@ fun StatsScreen(state: AppState) {
                 }
             }
         } else {
-            items(filteredRecords.asReversed().take(50)) { rec ->
+            items(filteredRecords.asReversed()) { rec ->
                 Card(
                     shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -339,7 +321,7 @@ fun StatsScreen(state: AppState) {
                             )
                         }
                         Text(
-                            "${(rec.durationSeconds + 30) / 60} 分钟",
+                            "${(rec.secondsIn(since, until) / 60).roundToInt()} 分钟",
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )

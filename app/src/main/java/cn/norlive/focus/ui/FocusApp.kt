@@ -30,6 +30,13 @@ import cn.norlive.focus.timer.TimerAlarmReceiver
 import cn.norlive.focus.timer.TimerAlertHelper
 import cn.norlive.focus.ui.theme.FocusTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,6 +52,7 @@ fun FocusApp(
     onThemeChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by FocusStore.state.collectAsState()
     var currentTab by remember { mutableIntStateOf(0) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -58,25 +66,37 @@ fun FocusApp(
         if (openTimerToken > 0) currentTab = 0
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            if (FocusStore.state.value.timer.isRunning &&
-                FocusStore.state.value.timer.endTimeMillis <= nowMillis
-            ) {
-                FocusStore.completeTimerIfDue(context, FocusStore.state.value.timer.endTimeMillis)
+    val owner = LocalLifecycleOwner.current
+    val deadline = state.timer.endTimeMillis
+    LaunchedEffect(owner, deadline, currentTab, statusRefreshToken) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (deadline > 0L) {
+                val now = System.currentTimeMillis()
+                if (currentTab == 0) nowMillis = now
+                val left = deadline - now
+                if (left <= 0) {
+                    FocusStore.completeTimerIfDue(context, deadline)
+                    break
+                }
+                delay(if (currentTab == 0) (left - 1) % 1000 + 1 else minOf(left, 60_000L))
             }
-            delay(500L)
+            if (deadline == 0L) nowMillis = System.currentTimeMillis()
         }
     }
 
-    val notificationsEnabled = remember(nowMillis, statusRefreshToken) {
+    val notificationsEnabled = remember(statusRefreshToken) {
         TimerAlertHelper.areNotificationsEnabled(context)
     }
-    val exactAlarmAllowed = remember(nowMillis, statusRefreshToken) {
+    val exactAlarmAllowed = remember(statusRefreshToken) {
         TimerAlarmReceiver.canScheduleExact(context)
     }
 
+    val selectTask: (String?) -> Unit = { id ->
+        FocusStore.selectTask(context, id)
+        if (state.timer.isStarted && state.timer.mode == cn.norlive.focus.data.TimerMode.FOCUS) {
+            Toast.makeText(context, "已更改下一轮任务，本轮记录保持不变", Toast.LENGTH_SHORT).show()
+        }
+    }
     FocusTheme(darkTheme = state.settings.darkTheme) {
         Scaffold(
             bottomBar = {
@@ -115,14 +135,14 @@ fun FocusApp(
                         },
                         onReset = { FocusStore.resetTimer(context) },
                         onOpenNotifications = { TimerAlertHelper.openNotificationSettings(context) },
-                        onSelectTask = { FocusStore.selectTask(context, it) },
+                        onSelectTask = selectTask,
                         onToggleTaskDone = { id, done -> FocusStore.toggleTaskDone(context, id, done) },
                         onAddTask = { showQuickAddTask = true }
                     )
 
                     1 -> TasksScreen(
                         state = state,
-                        onSelectTask = { FocusStore.selectTask(context, it) },
+                        onSelectTask = selectTask,
                         onToggleDone = { id, done -> FocusStore.toggleTaskDone(context, id, done) },
                         onSaveTask = { id, name, est ->
                             FocusStore.upsertTask(context, id, name, est)
@@ -136,19 +156,19 @@ fun FocusApp(
                         state = state,
                         exactAlarmAllowed = exactAlarmAllowed,
                         onUpdateSettings = { FocusStore.updateSettings(context, it) },
-                        onTestVibration = {
-                            val ok = TimerAlertHelper.testVibration(context, forFocus = true)
+                        onTestVibration = { focus ->
+                            val ok = TimerAlertHelper.testVibration(context, forFocus = focus)
                             Toast.makeText(
                                 context,
                                 if (ok) "已触发结束震动波形" else "当前设备不支持震动或系统已禁用震动",
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
-                        onTestSound = {
-                            val ok = TimerAlertHelper.testSound(context)
+                        onTestSound = { focus ->
+                            val ok = TimerAlertHelper.testSound(context, focus, state.settings.headphonesOnly)
                             Toast.makeText(
                                 context,
-                                if (ok) "已播放提示音（戴耳机仅耳机出声）" else "无法播放提示音，请检查媒体音量",
+                                if (ok) "正在试听，请检查媒体音量和输出设备" else "未播放，请检查耳机连接和媒体音量",
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -156,12 +176,18 @@ fun FocusApp(
                         onOpenExactAlarmSettings = { TimerAlertHelper.openExactAlarmSettings(context) },
                         onExportFocusCsv = {
                             val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
-                            onExportCsv("Focus-统计-$today.csv", FocusStore.buildFocusCsv(state.records))
+                            scope.launch {
+                                val content = withContext(Dispatchers.Default) { FocusStore.buildFocusCsv(state.records) }
+                                onExportCsv("Focus-统计-$today.csv", content)
+                            }
                         },
                         onImportFocusCsv = onImportCsv,
                         onExportBackupJson = {
                             val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
-                            onExportBackupJson("Focus-备份-$today.json", FocusStore.exportBackupJson())
+                            scope.launch {
+                                val content = withContext(Dispatchers.Default) { FocusStore.exportBackupJson() }
+                                onExportBackupJson("Focus-备份-$today.json", content)
+                            }
                         },
                         onImportBackupJson = onImportBackupJson
                     )

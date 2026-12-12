@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Vibration
@@ -44,8 +48,8 @@ fun SettingsScreen(
     state: AppState,
     exactAlarmAllowed: Boolean,
     onUpdateSettings: ((TimerSettings) -> TimerSettings) -> Unit,
-    onTestVibration: () -> Unit,
-    onTestSound: () -> Unit,
+    onTestVibration: (Boolean) -> Unit,
+    onTestSound: (Boolean) -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onExportFocusCsv: () -> Unit,
@@ -119,8 +123,12 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("震动与提示音提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    SwitchRow("计时中显示常驻通知", s.countdownNotification) { v ->
+                    SwitchRow("后台计时与常驻倒计时", s.countdownNotification) { v ->
                         onUpdateSettings { it.copy(countdownNotification = v) }
+                    }
+                    if (!s.countdownNotification) {
+                        Text(if (exactAlarmAllowed) "后台仅使用系统闹钟提醒。" else "未开启精确闹钟，息屏后提醒可能延迟。",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                     SwitchRow("结束时发送通知", s.finishedNotification) { v ->
                         onUpdateSettings { it.copy(finishedNotification = v) }
@@ -152,31 +160,20 @@ fun SettingsScreen(
                         onUpdateSettings { it.copy(breakFinishedSound = v) }
                     }
 
-                    Text(
-                        "提示音走媒体通道：佩戴有线/蓝牙耳机时仅在耳机播放，不再外放。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = onTestVibration,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.Vibration, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("测试震动")
-                        }
-                        FilledTonalButton(
-                            onClick = onTestSound,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.NotificationsActive, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("测试提示音")
+                    SwitchRow("仅耳机提示音", s.headphonesOnly) { v ->
+                        onUpdateSettings { it.copy(headphonesOnly = v) }
+                    }
+                    Text("使用媒体音量。仅耳机模式下，无法确认耳机输出时静音。蓝牙音箱也可能被识别为耳机；需要绝对安静时请只开震动。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf(true, false).forEach { focus ->
+                        val label = if (focus) "专注" else "休息"
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(onClick = { onTestSound(focus) }, modifier = Modifier.weight(1f)) {
+                                Text(label + "试听")
+                            }
+                            FilledTonalButton(onClick = { onTestVibration(focus) }, modifier = Modifier.weight(1f)) {
+                                Text(label + "试震")
+                            }
                         }
                     }
 
@@ -262,7 +259,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                text = "Focus 专注 · 2.2.0",
+                text = "Focus 专注 · 2.2.1",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),
@@ -295,7 +292,16 @@ private fun DurationField(
     enabled: Boolean,
     onCommit: (Int) -> Unit
 ) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
+    var text by remember(value, enabled) { mutableStateOf(value.toString()) }
+    var editing by remember(value, enabled) { mutableStateOf(false) }
+    val manager = LocalFocusManager.current
+    fun finish() {
+        if (!editing) return
+        editing = false
+        val next = text.toIntOrNull()?.coerceIn(min, max) ?: value
+        text = next.toString()
+        if (next != value) onCommit(next)
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,13 +313,12 @@ private fun DurationField(
             onValueChange = { raw ->
                 val digits = raw.filter(Char::isDigit).take(3)
                 text = digits
-                val parsed = digits.toIntOrNull()
-                if (parsed != null) onCommit(parsed.coerceIn(min, max))
             },
             enabled = enabled,
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.width(92.dp)
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { finish(); manager.clearFocus() }),
+            modifier = Modifier.width(92.dp).onFocusChanged { if (it.isFocused) editing = true else finish() }
         )
     }
 }

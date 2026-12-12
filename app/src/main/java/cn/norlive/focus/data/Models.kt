@@ -22,7 +22,8 @@ data class TimerSettings(
     val finishedVibration: Boolean = true,
     val finishedSound: Boolean = false,
     val breakFinishedVibration: Boolean = true,
-    val breakFinishedSound: Boolean = false
+    val breakFinishedSound: Boolean = false,
+    val headphonesOnly: Boolean = false
 ) {
     fun durationSeconds(mode: TimerMode): Int = when (mode) {
         TimerMode.FOCUS -> focusMinutes.coerceIn(1, 180) * 60
@@ -43,7 +44,8 @@ data class FocusRecord(
     val taskName: String,
     val startMillis: Long,
     val endMillis: Long,
-    val durationSeconds: Int
+    val durationSeconds: Int,
+    val spans: List<FocusSpan> = emptyList()
 )
 
 data class ImportResult(
@@ -59,7 +61,9 @@ data class TimerSnapshot(
     val endTimeMillis: Long = 0L,
     val startedAtMillis: Long = 0L,
     val activeTaskId: String? = null,
-    val activeTaskName: String = ""
+    val activeTaskName: String = "",
+    val segmentMillis: Long = remainingSeconds * 1000L,
+    val spans: List<FocusSpan> = emptyList()
 ) {
     val isRunning: Boolean get() = endTimeMillis > 0L
     val isStarted: Boolean get() = startedAtMillis > 0L

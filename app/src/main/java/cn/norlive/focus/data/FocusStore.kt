@@ -25,7 +25,7 @@ import java.util.UUID
 object FocusStore {
     private const val PREF_NAME = "focus_v2_store"
     private const val KEY_STATE = "app_state_json"
-    private const val MAX_FOCUS_RECORDS = 2000
+    private const val KEY_HISTORY = "history_v1"
 
     private val lock = Any()
     @Volatile
@@ -150,14 +150,15 @@ object FocusStore {
             val now = System.currentTimeMillis()
             val dur = prev.timer.remainingSeconds.coerceAtLeast(1)
             val total = if (prev.timer.isStarted) prev.timer.totalSeconds.coerceAtLeast(dur) else dur
-            val chosenTask = prev.tasks.firstOrNull {
-                it.id == (if (prev.timer.isStarted) prev.timer.activeTaskId else prev.selectedTaskId)
-            }
-            endMillis = now + dur * 1000L
+            val chosenTask = prev.tasks.firstOrNull { !it.done && it.id == prev.selectedTaskId }
+                ?.takeIf { prev.timer.mode == TimerMode.FOCUS && !prev.timer.isStarted }
+            val segment = if (prev.timer.isStarted) prev.timer.segmentMillis else dur * 1000L
+            endMillis = now + segment
             val nextTimer = prev.timer.copy(
                 remainingSeconds = dur,
                 totalSeconds = total,
                 endTimeMillis = endMillis,
+                segmentMillis = segment,
                 startedAtMillis = if (prev.timer.isStarted) prev.timer.startedAtMillis else now,
                 activeTaskId = chosenTask?.id ?: prev.timer.activeTaskId,
                 activeTaskName = chosenTask?.name ?: prev.timer.activeTaskName
@@ -174,11 +175,12 @@ object FocusStore {
         synchronized(lock) {
             val prev = _state.value
             if (!prev.timer.isRunning) return
-            val left = prev.timer.liveRemainingSeconds()
-            val nextTimer = prev.timer.copy(
-                remainingSeconds = left.coerceAtLeast(1),
-                endTimeMillis = 0L
-            )
+            val now = System.currentTimeMillis()
+            if (prev.timer.due(now)) {
+                completeTimerIfDue(context, prev.timer.endTimeMillis)
+                return
+            }
+            val nextTimer = prev.timer.pausedAt(now)
             commitState(prev.copy(timer = nextTimer))
         }
         TimerAlarmReceiver.cancelAlarm(context)
@@ -215,9 +217,7 @@ object FocusStore {
             val prev = _state.value
             val timer = prev.timer
             val now = System.currentTimeMillis()
-            if (!timer.isRunning) return false
-            if (expectedEndMillis > 0L && timer.endTimeMillis != expectedEndMillis) return false
-            if (timer.endTimeMillis > now + 500L) return false
+            if (!timer.due(now, expectedEndMillis)) return false
 
             completedMode = timer.mode
             alertSettings = prev.settings
@@ -232,9 +232,10 @@ object FocusStore {
                     taskName = timer.activeTaskName.ifBlank { "自由专注" },
                     startMillis = if (timer.startedAtMillis > 0L) timer.startedAtMillis else (timer.endTimeMillis - timer.totalSeconds * 1000L),
                     endMillis = timer.endTimeMillis,
-                    durationSeconds = timer.totalSeconds
+                    durationSeconds = timer.totalSeconds,
+                    spans = timer.activeThrough(timer.endTimeMillis)
                 )
-                nextRecords = (prev.records + record).takeLast(MAX_FOCUS_RECORDS)
+                nextRecords = (prev.records + record)
                 nextCycle = prev.cycleCount + 1
                 nextMode = if (nextCycle % prev.settings.roundsBeforeLongBreak.coerceAtLeast(1) == 0) {
                     TimerMode.LONG_BREAK
@@ -327,7 +328,7 @@ object FocusStore {
             val endMs = parseDateTime(csvUnescape(cols[2]).trim(), formats) ?: continue
             val secs = csvUnescape(cols[3]).trim().toIntOrNull()
                 ?: ((endMs - startMs) / 1000L).toInt().coerceAtLeast(1)
-            if (secs <= 0 || endMs <= 0L) continue
+            if (secs <= 0 || endMs <= 0L || endMs <= startMs) continue
             parsed.add(
                 FocusRecord(
                     taskId = null,
@@ -351,7 +352,7 @@ object FocusStore {
         synchronized(lock) {
             val prev = _state.value
             val existingKeys = prev.records.map { recordDedupKey(it) }.toHashSet()
-            val taskIdByName = prev.tasks.associateBy({ it.name }, { it.id })
+            val taskIdByName = prev.tasks.groupBy { it.name }.mapValues { it.value.singleOrNull()?.id }
             val merged = prev.records.toMutableList()
             for (rec in incoming) {
                 val linked = if (rec.taskId == null && rec.taskName != "自由专注") {
@@ -368,7 +369,7 @@ object FocusStore {
                 }
             }
             if (imported > 0) {
-                val sorted = merged.sortedBy { it.endMillis }.takeLast(MAX_FOCUS_RECORDS)
+                val sorted = merged.sortedBy { it.endMillis }
                 commitState(prev.copy(records = sorted))
             }
         }
@@ -379,31 +380,35 @@ object FocusStore {
 
     fun importBackupJson(context: Context, jsonContent: String): ImportResult {
         init(context)
+        val root = JSONObject(jsonContent)
+        require(root.optJSONObject("settings") != null && root.optJSONArray("records") != null &&
+            root.optJSONArray("tasks") != null && root.optInt("schema", 1) in 1..2)
         val parsed = deserializeState(jsonContent) ?: throw IllegalArgumentException("备份文件格式无效")
+        require(parsed.records.size == root.getJSONArray("records").length() &&
+            parsed.tasks.size == root.getJSONArray("tasks").length() &&
+            parsed.tasks.distinctBy { it.id }.size == parsed.tasks.size &&
+            parsed.records.all { r -> r.startMillis >= 0 && r.startMillis < r.endMillis &&
+                r.spans.all { it.start >= r.startMillis && it.end <= r.endMillis } })
         var importedRecords = 0
         var skippedRecords = 0
         var importedTasks = 0
 
         synchronized(lock) {
             val prev = _state.value
-            val mergedTasks = prev.tasks.toMutableList()
-            val existingTaskIds = mergedTasks.map { it.id }.toHashSet()
-            val existingTaskNames = mergedTasks.map { it.name }.toHashSet()
-            for (t in parsed.tasks) {
-                if (t.id !in existingTaskIds && t.name !in existingTaskNames) {
-                    mergedTasks.add(t)
-                    existingTaskIds.add(t.id)
-                    existingTaskNames.add(t.name)
-                    importedTasks++
-                }
-            }
-
+            val merged = mergeTasks(prev.tasks, parsed.tasks)
+            val mergedTasks = merged.tasks
+            importedTasks = mergedTasks.size - prev.tasks.size
+            val known = mergedTasks.map { it.id }.toSet()
+            val byName = mergedTasks.groupBy { it.name }
             val existingKeys = prev.records.map { recordDedupKey(it) }.toHashSet()
             val mergedRecords = prev.records.toMutableList()
             for (r in parsed.records) {
+                val linkedId = r.taskId?.let { id ->
+                    merged.idMap[id] ?: id.takeIf { it in known } ?: byName[r.taskName]?.singleOrNull()?.id
+                }
                 val key = recordDedupKey(r)
                 if (existingKeys.add(key)) {
-                    mergedRecords.add(r)
+                    mergedRecords.add(r.copy(taskId = linkedId))
                     importedRecords++
                 } else {
                     skippedRecords++
@@ -422,11 +427,13 @@ object FocusStore {
                     settings = nextSettings,
                     timer = nextTimer,
                     cycleCount = maxOf(prev.cycleCount, parsed.cycleCount),
+                    selectedTaskId = prev.selectedTaskId ?: parsed.selectedTaskId?.let { merged.idMap[it] },
                     tasks = mergedTasks,
-                    records = mergedRecords.sortedBy { it.endMillis }.takeLast(MAX_FOCUS_RECORDS)
+                    records = mergedRecords.sortedBy { it.endMillis }
                 )
             )
         }
+        FocusSessionService.sync(context)
         return ImportResult(
             importedRecords = importedRecords,
             skippedDuplicates = skippedRecords,
@@ -529,15 +536,30 @@ object FocusStore {
     }
 
     private fun commitState(next: AppState) {
+        val writeHistory = next.records !== _state.value.records || !prefs.contains(KEY_HISTORY)
+        val editor = prefs.edit().putString(KEY_STATE, serializeState(next, false).toString())
+        if (writeHistory) editor.putString(KEY_HISTORY, serializeRecords(next.records).toString())
+        editor.apply()
         _state.value = next
-        saveStateToPrefs(next)
     }
 
-    private fun saveStateToPrefs(state: AppState) {
-        prefs.edit().putString(KEY_STATE, serializeState(state).toString()).apply()
+    private fun encodeSpans(spans: List<FocusSpan>) = JSONArray().apply {
+        spans.forEach { put(JSONArray().put(it.start).put(it.end)) }
     }
 
-    private fun serializeState(state: AppState): JSONObject = JSONObject().apply {
+    private fun JSONObject.spans(): List<FocusSpan> {
+        val a = optJSONArray("spans") ?: return emptyList()
+        return List(a.length()) { i ->
+            val pair = a.getJSONArray(i)
+            FocusSpan(pair.getLong(0), pair.getLong(1))
+        }.filter { it.start >= 0 && it.end > it.start }
+    }
+
+    private fun JSONObject.optionalId(key: String): String? =
+        if (isNull(key)) null else optString(key, "").ifBlank { null }
+
+    private fun serializeState(state: AppState, includeHistory: Boolean = true): JSONObject = JSONObject().apply {
+        put("schema", 2)
         put("settings", JSONObject().apply {
             put("focusMinutes", state.settings.focusMinutes)
             put("shortBreakMinutes", state.settings.shortBreakMinutes)
@@ -551,6 +573,7 @@ object FocusStore {
             put("finishedSound", state.settings.finishedSound)
             put("breakFinishedVibration", state.settings.breakFinishedVibration)
             put("breakFinishedSound", state.settings.breakFinishedSound)
+            put("headphonesOnly", state.settings.headphonesOnly)
         })
         put("timer", JSONObject().apply {
             put("mode", state.timer.mode.id)
@@ -560,6 +583,8 @@ object FocusStore {
             put("startedAtMillis", state.timer.startedAtMillis)
             put("activeTaskId", state.timer.activeTaskId ?: JSONObject.NULL)
             put("activeTaskName", state.timer.activeTaskName)
+            put("segmentMillis", state.timer.segmentMillis)
+            put("spans", encodeSpans(state.timer.spans))
         })
         put("cycleCount", state.cycleCount)
         put("selectedTaskId", state.selectedTaskId ?: JSONObject.NULL)
@@ -573,25 +598,28 @@ object FocusStore {
                 })
             }
         })
-        put("records", JSONArray().apply {
-            state.records.forEach { r ->
-                put(JSONObject().apply {
-                    put("taskId", r.taskId ?: JSONObject.NULL)
-                    put("taskName", r.taskName)
-                    put("startMillis", r.startMillis)
-                    put("endMillis", r.endMillis)
-                    put("durationSeconds", r.durationSeconds)
-                })
-            }
-        })
+        if (includeHistory) put("records", serializeRecords(state.records))
+    }
+
+    private fun serializeRecords(records: List<FocusRecord>) = JSONArray().apply {
+        records.forEach { r ->
+            put(JSONObject().apply {
+                put("taskId", r.taskId ?: JSONObject.NULL)
+                put("taskName", r.taskName)
+                put("startMillis", r.startMillis)
+                put("endMillis", r.endMillis)
+                put("durationSeconds", r.durationSeconds)
+                put("spans", encodeSpans(r.spans))
+            })
+        }
     }
 
     private fun loadFromPrefs(): AppState {
         val raw = prefs.getString(KEY_STATE, null) ?: return AppState()
-        return deserializeState(raw) ?: AppState()
+        return deserializeState(raw, prefs.getString(KEY_HISTORY, null)) ?: AppState()
     }
 
-    private fun deserializeState(raw: String): AppState? {
+    private fun deserializeState(raw: String, history: String? = null): AppState? {
         return try {
             val root = JSONObject(raw)
             val sObj = root.optJSONObject("settings")
@@ -610,7 +638,8 @@ object FocusStore {
                     finishedVibration = focusVib,
                     finishedSound = focusSnd,
                     breakFinishedVibration = sObj.optBoolean("breakFinishedVibration", focusVib),
-                    breakFinishedSound = sObj.optBoolean("breakFinishedSound", focusSnd)
+                    breakFinishedSound = sObj.optBoolean("breakFinishedSound", focusSnd),
+                    headphonesOnly = sObj.optBoolean("headphonesOnly", false)
                 )
             } else {
                 TimerSettings()
@@ -626,8 +655,10 @@ object FocusStore {
                     totalSeconds = tObj.optInt("totalSeconds", defDur).coerceAtLeast(1),
                     endTimeMillis = tObj.optLong("endTimeMillis", 0L),
                     startedAtMillis = tObj.optLong("startedAtMillis", 0L),
-                    activeTaskId = tObj.optString("activeTaskId", "").ifEmpty { null },
-                    activeTaskName = tObj.optString("activeTaskName", "")
+                    activeTaskId = tObj.optionalId("activeTaskId"),
+                    activeTaskName = tObj.optString("activeTaskName", ""),
+                    segmentMillis = tObj.optLong("segmentMillis", tObj.optInt("remainingSeconds", defDur) * 1000L).coerceAtLeast(1L),
+                    spans = tObj.spans()
                 )
             } else {
                 TimerSnapshot(
@@ -656,7 +687,7 @@ object FocusStore {
             }
 
             val records = mutableListOf<FocusRecord>()
-            val recArr = root.optJSONArray("records")
+            val recArr = history?.let { JSONArray(it) } ?: root.optJSONArray("records")
             if (recArr != null) {
                 for (i in 0 until recArr.length()) {
                     val o = recArr.optJSONObject(i) ?: continue
@@ -665,11 +696,12 @@ object FocusStore {
                     if (endMs <= 0L || dur <= 0) continue
                     records.add(
                         FocusRecord(
-                            taskId = o.optString("taskId", "").ifEmpty { null },
+                            taskId = o.optionalId("taskId"),
                             taskName = o.optString("taskName", "自由专注"),
                             startMillis = o.optLong("startMillis", endMs - dur * 1000L),
                             endMillis = endMs,
-                            durationSeconds = dur
+                            durationSeconds = dur,
+                            spans = o.spans()
                         )
                     )
                 }
@@ -679,7 +711,7 @@ object FocusStore {
                 settings = settings,
                 timer = timer,
                 cycleCount = root.optInt("cycleCount", 0),
-                selectedTaskId = root.optString("selectedTaskId", "").ifEmpty { null },
+                selectedTaskId = root.optionalId("selectedTaskId"),
                 tasks = tasks,
                 records = records
             )

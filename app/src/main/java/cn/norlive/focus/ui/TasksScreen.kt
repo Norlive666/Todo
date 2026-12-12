@@ -49,6 +49,7 @@ fun TasksScreen(
     var editingTask by remember { mutableStateOf<FocusTask?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
+    val counts = remember(state.records) { state.records.groupingBy { it.taskId }.eachCount() }
     val pending = state.tasks.filter { !it.done }
     val done = state.tasks.filter { it.done }
 
@@ -103,7 +104,7 @@ fun TasksScreen(
             }
         } else {
             items(pending, key = { it.id }) { task ->
-                val count = state.records.count { it.taskId == task.id }
+                val count = counts[task.id] ?: 0
                 val selected = state.selectedTaskId == task.id
                 TaskRowCard(
                     task = task,
@@ -130,7 +131,7 @@ fun TasksScreen(
                 )
             }
             items(done, key = { it.id }) { task ->
-                val count = state.records.count { it.taskId == task.id }
+                val count = counts[task.id] ?: 0
                 TaskRowCard(
                     task = task,
                     completedPomodoros = count,
