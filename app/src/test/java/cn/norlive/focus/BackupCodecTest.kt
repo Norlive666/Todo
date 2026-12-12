@@ -5,6 +5,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BackupCodecTest {
+    @Test fun liveTimerBackupAndDefault() {
+        val input=AppState(settings=TimerSettings(liveTimer=false))
+        assertFalse(BackupCodec.decode(BackupCodec.encode(input).toString())!!.settings.liveTimer)
+        assertTrue(BackupCodec.decode("""{"settings":{}}""")!!.settings.liveTimer)
+    }
     @Test fun themePersistsInRoomAndBackup() {
         val state = AppState(settings=TimerSettings(themeHex="1A53E2",chartPalette=2))
         for(full in listOf(false,true)) {

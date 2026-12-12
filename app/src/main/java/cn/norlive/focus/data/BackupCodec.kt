@@ -36,6 +36,7 @@ internal object BackupCodec {
             put("themeHex", state.settings.themeHex)
             put("chartPalette", state.settings.chartPalette)
             put("countdownNotification", state.settings.countdownNotification)
+            put("liveTimer", state.settings.liveTimer)
             put("finishedNotification", state.settings.finishedNotification)
             put("finishedVibration", state.settings.finishedVibration)
             put("finishedSound", state.settings.finishedSound)
@@ -113,6 +114,7 @@ internal object BackupCodec {
                     themeHex = normalizeTheme(sObj.optString("themeHex", "")) ?: DEFAULT_THEME,
                     chartPalette = sObj.optInt("chartPalette", 0).takeIf { it in 0..2 } ?: 0,
                     countdownNotification = sObj.optBoolean("countdownNotification", true),
+                    liveTimer = sObj.optBoolean("liveTimer", true),
                     finishedNotification = sObj.optBoolean("finishedNotification", true),
                     finishedVibration = focusVib,
                     finishedSound = focusSnd,

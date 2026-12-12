@@ -6,6 +6,7 @@
 
 - **单包固定签名与覆盖安装**：`debug` 与 `release` 统一使用包名 `cn.norlive.focus` 与仓库内固定签名密钥（`app/focus_release.keystore`），每次推送至 `main`/`master` 自动生成单个签名安装包 `Focus_v3.4.<run_number>.apk` 并发布到 GitHub Releases，后续版本可直接覆盖安装并完整保留本地数据。
 - **应用内更新检测与下载**：应用启动时自动静默检查 GitHub Releases 最新版本，也可在「设置 → 检查更新」手动检查。发现新版本时支持应用内直连下载（自动优先国内加速镜像 `ghfast.top` / `gh-proxy.com` 并回退 GitHub 官方源）、进度展示与自动拉起系统安装器覆盖安装，同时保留浏览器备用下载入口。
+- **小米超级岛与 Android 16 实时通知**：支持 HyperOS 超级岛焦点通知扩展与 Android 16 实时通知，可在「设置 → 通知与后台计时」中开关与检测状态，详情参见 [SUPER-ISLAND.md](SUPER-ISLAND.md)。
 
 ## 3.4.0 界面与设置
 

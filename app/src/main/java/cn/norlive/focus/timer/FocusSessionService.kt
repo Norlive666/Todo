@@ -24,6 +24,7 @@ import cn.norlive.focus.data.TimerMode
 import cn.norlive.focus.data.useForegroundTimer
 import cn.norlive.focus.data.needsAmbient
 import cn.norlive.focus.data.AppState
+import cn.norlive.focus.data.elapsedMillis
 import cn.norlive.focus.data.TimerSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.collectLatest
@@ -48,10 +49,12 @@ class FocusSessionService : Service() {
     private var observer: Job? = null
     private var latestStart = 0
     private val power by lazy { getSystemService(POWER_SERVICE) as PowerManager }
+    private val island by lazy { LiveTimer.tryIsland(this) }
+    private var standardOnly = false
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val current = FocusStore.state.value
-            if (inForeground && current.useForegroundTimer() && !current.timer.isStopwatch) {
+            if (inForeground && current.useForegroundTimer()) {
                 runClock(current.timer)
             }
         }
@@ -98,7 +101,7 @@ class FocusSessionService : Service() {
                         return@collectLatest
                     }
                     promote(state)
-                    if (!state.timer.isStopwatch) runClock(state.timer)
+                    runClock(state.timer, alreadyPosted=true)
                     ambience.sync(state)
                 }
         }
@@ -109,34 +112,63 @@ class FocusSessionService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
                 (if (state.needsAmbient()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
         } else 0
-        ServiceCompat.startForeground(this, TimerAlertHelper.NOTIF_ID_SESSION,
-            buildOngoingNotification(state.timer, System.currentTimeMillis(), power.isInteractive), type)
+        post(state,System.currentTimeMillis(),power.isInteractive) { notification ->
+            ServiceCompat.startForeground(this,TimerAlertHelper.NOTIF_ID_SESSION,notification,type)
+        }
         inForeground = true
+    }
+
+    private fun post(state: AppState, now: Long, interactive: Boolean, send: (Notification)->Unit) {
+        val enhanced = !standardOnly && (island || LiveTimer.androidLive) && IslandContent.enabled(state,now)
+        try {
+            send(buildOngoingNotification(state,now,interactive,enhanced))
+        } catch(e: RuntimeException) {
+            if(!enhanced) throw e
+            // A ROM may reject an extension. Retry once with the original notification.
+            standardOnly=true
+            Log.w("FocusClock","Using standard timer notification",e)
+            send(buildOngoingNotification(state,now,interactive,false))
+        }
     }
 
     // An independent, bounded check while the CPU is available. AlarmManager
     // handles deep sleep. Never declare success merely because a command was queued.
-    private fun runClock(snapshot: TimerSnapshot) {
+    private fun runClock(snapshot: TimerSnapshot, alreadyPosted: Boolean = false) {
         tickJob?.cancel()
         tickJob = serviceScope.launch {
             val end = snapshot.endTimeMillis
-            var lastText = ""
+            var lastText = if(alreadyPosted && !snapshot.isStopwatch)
+                countdownText(end,System.currentTimeMillis(),power.isInteractive) else ""
+            var posted = alreadyPosted
             var retry = 1000L
             while (isActive) {
                 val state = FocusStore.state.value
                 if (!state.useForegroundTimer() || state.timer != snapshot) break
                 val now = System.currentTimeMillis()
                 val interactive = power.isInteractive
-                val text = countdownText(end, now, interactive)
+                // Only the Xiaomi text template needs ticks for a stopwatch. The ordinary
+                // notification (and Android Live Update) already has a native chronometer.
+                if (snapshot.isStopwatch && (standardOnly || !island || !IslandContent.enabled(state,now))) break
+                val text = if (!snapshot.isStopwatch) countdownText(end,now,interactive)
+                    else if (interactive) IslandContent.clock(snapshot,now) else "计时中"
+                if (snapshot.isStopwatch && posted) {
+                    lastText=text
+                    posted=false
+                }
                 if (text != lastText) {
                     try {
-                        getSystemService(NotificationManager::class.java)?.notify(
-                            TimerAlertHelper.NOTIF_ID_SESSION,
-                            buildOngoingNotification(snapshot, now, interactive))
+                        post(state,now,interactive) { note ->
+                            getSystemService(NotificationManager::class.java)?.notify(TimerAlertHelper.NOTIF_ID_SESSION,note)
+                        }
                         lastText = text
                     } catch (e: RuntimeException) {
                         Log.w("FocusClock", "Notification update failed", e)
                     }
+                }
+                if (snapshot.isStopwatch) {
+                    if (!interactive) break
+                    delay(1000L - snapshot.elapsedMillis(now)%1000L)
+                    continue
                 }
                 val wait = Deadline.waitMillis(end, now, interactive)
                 if (wait > 0) {
@@ -162,7 +194,9 @@ class FocusSessionService : Service() {
         else -> DateFormat.getTimeFormat(this).format(java.util.Date(end)) + " 结束"
     }
 
-    private fun buildOngoingNotification(timer: TimerSnapshot, now: Long, interactive: Boolean): Notification {
+    private fun buildOngoingNotification(state: AppState, now: Long, interactive: Boolean,
+                                         enhanced: Boolean): Notification {
+        val timer = state.timer
         val title = when (timer.mode) {
             TimerMode.STOPWATCH -> "正计时"
             TimerMode.FOCUS -> "专注中"
@@ -190,14 +224,16 @@ class FocusSessionService : Service() {
         val pauseIntent = PendingIntent.getBroadcast(
             this,
             7501,
-            Intent(this, TimerAlarmReceiver::class.java).setAction(TimerAlarmReceiver.ACTION_PAUSE),
+            Intent(this, TimerAlarmReceiver::class.java).setAction(TimerAlarmReceiver.ACTION_PAUSE)
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, TimerAlertHelper.CHANNEL_SESSION)
+        val time = if(timer.isStopwatch) "" else countdownText(timer.endTimeMillis,now,interactive)
+        val note = NotificationCompat.Builder(this, TimerAlertHelper.CHANNEL_SESSION)
             .setSmallIcon(R.drawable.ic_focus_notif)
             .setContentTitle(if (timer.isStopwatch) title else
-                "$title · " + countdownText(timer.endTimeMillis, now, interactive))
+                "$title · $time")
             .setContentText(subtitle)
             .setContentIntent(contentIntent)
             .setOngoing(true)
@@ -210,6 +246,8 @@ class FocusSessionService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "暂停计时", pauseIntent)
             .build()
+        if (enhanced) LiveTimer.attach(this,note,state,now,interactive,island,title,subtitle,time,pauseIntent)
+        return note
     }
 
     private fun stopSelfCleanly() {

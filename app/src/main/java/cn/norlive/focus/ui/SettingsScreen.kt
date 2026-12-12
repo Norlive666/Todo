@@ -1,6 +1,13 @@
 package cn.norlive.focus.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import cn.norlive.focus.timer.LiveTimer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -215,6 +222,14 @@ fun SettingsScreen(
                             !s.countdownNotification -> "后台仅使用系统闹钟提醒。"
                             else -> "精确闹钟已开启。熄屏时通知显示预计结束时间。"
                         })
+                        if (LiveTimer.available) {
+                            HorizontalDivider()
+                            SwitchRow("超级岛与实时通知",s.liveTimer) { v -> onUpdateSettings { it.copy(liveTimer=v) } }
+                            if (s.liveTimer) {
+                                if (!s.countdownNotification) Hint("请先开启常驻倒计时通知。")
+                                else IslandStatus(state.timer.isRunning)
+                            }
+                        }
                         FilledTonalButton(onClick=onOpenNotifications,modifier=Modifier.fillMaxWidth()) { Text("系统通知设置") }
                         if (!exactAlarmAllowed) OutlinedButton(onClick=onOpenExactAlarmSettings,
                             modifier=Modifier.fillMaxWidth()) { Text("开启精确闹钟") }
@@ -324,4 +339,27 @@ private fun Volume(label: String, volume: Int, save: (Int)->Unit) {
     var current by remember(volume) { mutableStateOf(volume.toFloat()) }
     Text("$label  ${current.toInt()}%",style=MaterialTheme.typography.labelLarge)
     Slider(value=current,onValueChange={current=it},valueRange=0f..100f,onValueChangeFinished={save(current.toInt())})
+}
+
+@Composable
+private fun IslandStatus(running: Boolean) {
+    val context=LocalContext.current
+    val owner=LocalLifecycleOwner.current
+    var refresh by remember { mutableIntStateOf(0) }
+    var status by remember { mutableStateOf("正在检测通知权限…") }
+    LaunchedEffect(owner,refresh,running) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            status = withContext(Dispatchers.IO) {
+                runCatching { LiveTimer.report(context.applicationContext) }
+                    .getOrDefault("无法读取系统状态，请检查系统通知设置。")
+            }
+        }
+    }
+    Hint(status)
+    Hint("最终显示由系统决定。若未上岛，仍保留普通计时通知。")
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick={ refresh++ }, modifier=Modifier.weight(1f)) { Text("重新检测") }
+        if(LiveTimer.androidLive) OutlinedButton(onClick={ LiveTimer.openPromotion(context) },
+            modifier=Modifier.weight(1f)) { Text("实时通知设置") }
+    }
 }

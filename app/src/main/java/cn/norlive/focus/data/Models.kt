@@ -23,6 +23,7 @@ data class TimerSettings(
     val themeHex: String = DEFAULT_THEME,
     val chartPalette: Int = 0,
     val countdownNotification: Boolean = true,
+    val liveTimer: Boolean = true,
     val finishedNotification: Boolean = true,
     val finishedVibration: Boolean = true,
     val finishedSound: Boolean = false,
