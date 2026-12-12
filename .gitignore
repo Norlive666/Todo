@@ -3,5 +3,6 @@
 local.properties
 **/build/
 *.keystore
+!app/focus_release.keystore
 *.jks
 keystore.properties

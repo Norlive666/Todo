@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BackupCodecTest {
+    @Test fun themePersistsInRoomAndBackup() {
+        val state = AppState(settings=TimerSettings(themeHex="1A53E2",chartPalette=2))
+        for(full in listOf(false,true)) {
+            val raw=BackupCodec.encode(state,full).toString()
+            assertEquals(state.settings,BackupCodec.decode(raw)!!.settings)
+        }
+    }
+    @Test fun oldOrInvalidColorGetsDefault() {
+        val raw="""{"settings":{"themeHex":"x","chartPalette":9,"goalMinutes":95}}"""
+        val decoded=BackupCodec.decode(raw)!!.settings
+        assertEquals(DEFAULT_THEME,decoded.themeHex)
+        assertEquals(0,decoded.chartPalette)
+        assertEquals(95,decoded.goalMinutes)
+    }
     @Test fun versionTwoReadsSeparateHistory() {
         val json = """{"schema":2,"settings":{"focusMinutes":35},"tasks":[{"id":"a","name":"A"}]}"""
         val history = """[{"taskId":"a","taskName":"A","startMillis":1000,"endMillis":61000,"durationSeconds":60}]"""

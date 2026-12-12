@@ -1,57 +1,115 @@
 package cn.norlive.focus.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Slider
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import cn.norlive.focus.data.AppState
-import cn.norlive.focus.data.TimerSettings
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import cn.norlive.focus.data.*
+import cn.norlive.focus.ui.theme.pigment
+
+private enum class Section(val title: String, val icon: ImageVector) {
+    THEME("主题颜色", Icons.Outlined.Palette),
+    DISPLAY("显示与交互", Icons.Outlined.Tune),
+    TIMER("计时与休息", Icons.Outlined.Timer),
+    GOAL("每日目标", Icons.Outlined.Flag),
+    AMBIENT("专注环境音", Icons.Outlined.Headphones),
+    ALERTS("铃声与震动", Icons.Outlined.VolumeUp),
+    NOTICE("通知与后台计时", Icons.Outlined.Notifications),
+    DATA("数据导入与导出", Icons.Outlined.FolderOpen),
+    UPDATE("检查更新", Icons.Outlined.SystemUpdate)
+}
+private val soundCodes = listOf("off","white","brown","waves")
+private val soundNames = listOf("关闭","白噪音","棕噪音","海浪")
+
+@Composable
+private fun Directory(
+    state: AppState,
+    exact: Boolean,
+    appVersion: String,
+    checkingUpdate: Boolean,
+    availableUpdateVersion: String?,
+    open: (Section) -> Unit
+) {
+    val s=state.settings
+    val values = mapOf(
+        Section.THEME to themeName(s.themeHex),
+        Section.DISPLAY to if (s.darkTheme) "深色" else "浅色",
+        Section.TIMER to "${s.focusMinutes} / ${s.shortBreakMinutes} / ${s.longBreakMinutes} 分钟",
+        Section.GOAL to "${s.goalMinutes} 分钟",
+        Section.AMBIENT to soundNames[soundCodes.indexOf(s.ambient).coerceAtLeast(0)],
+        Section.ALERTS to when {
+            s.finishedSound || s.breakFinishedSound -> "已开铃声"
+            s.finishedVibration || s.breakFinishedVibration -> "仅震动"
+            else -> "静音"
+        },
+        Section.NOTICE to if (!exact) "检查权限" else if(s.countdownNotification) "常驻计时" else "系统闹钟",
+        Section.DATA to "${state.records.size} 条记录",
+        Section.UPDATE to when {
+            checkingUpdate -> "检查中..."
+            availableUpdateVersion != null -> "新版本 v$availableUpdateVersion"
+            else -> "v$appVersion"
+        }
+    )
+    val groups = listOf(listOf(Section.THEME,Section.DISPLAY),
+        listOf(Section.TIMER,Section.GOAL,Section.AMBIENT,Section.ALERTS,Section.NOTICE),
+        listOf(Section.DATA,Section.UPDATE))
+    groups.forEach { group ->
+        Surface(shape=RoundedCornerShape(20.dp),color=colors.surface) {
+            Column {
+                group.forEachIndexed { index, page ->
+                    if(index>0) HorizontalDivider(Modifier.padding(start=52.dp,end=16.dp))
+                    Row(Modifier.fillMaxWidth().clickable { open(page) }.heightIn(min=59.dp)
+                        .padding(horizontal=15.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Icon(page.icon,null,tint=colors.onPrimaryContainer,modifier=Modifier.size(22.dp))
+                        Text(page.title,Modifier.weight(1f),fontSize=15.sp)
+                        if(page==Section.THEME) Box(Modifier.size(14.dp).background(pigment(s.themeHex),CircleShape))
+                        val highlightUpdate = page == Section.UPDATE && availableUpdateVersion != null && !checkingUpdate
+                        Text(values.getValue(page),Modifier.widthIn(max=124.dp),style=MaterialTheme.typography.bodySmall,
+                            color=if (highlightUpdate) colors.primary else colors.onSurfaceVariant,
+                            fontWeight=if (highlightUpdate) FontWeight.Medium else FontWeight.Normal,
+                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if (page == Section.UPDATE && checkingUpdate) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Outlined.ChevronRight,null,tint=colors.onSurfaceVariant,modifier=Modifier.size(17.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Text("Focus  ·  v$appVersion",color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,
+        modifier=Modifier.padding(8.dp))
+}
 
 @Composable
 fun SettingsScreen(
     state: AppState,
     exactAlarmAllowed: Boolean,
     onUpdateSettings: ((TimerSettings) -> TimerSettings) -> Unit,
+    appVersion: String,
+    checkingUpdate: Boolean,
+    availableUpdateVersion: String?,
+    onCheckUpdate: () -> Unit,
     onTestVibration: (Boolean) -> Unit,
     onTestSound: (Boolean) -> Unit,
     onOpenNotifications: () -> Unit,
@@ -63,227 +121,141 @@ fun SettingsScreen(
 ) {
     val s = state.settings
     val locked = state.timer.isStarted
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            PageHeading("设置", "专注节奏、声音与本地数据")
-        }
-        item {
-            Panel("每日目标与显示") {
-                DurationField("每日专注（分钟）", s.goalMinutes, 1, 1440, true) { v ->
-                    onUpdateSettings { it.copy(goalMinutes=v) }
-                }
-                SwitchRow("开始计时后进入沉浸模式", s.autoImmersive) { v -> onUpdateSettings { it.copy(autoImmersive=v) } }
-                SwitchRow("沉浸模式下屏幕常亮", s.keepAwake) { v -> onUpdateSettings { it.copy(keepAwake=v) } }
-                SwitchRow("操作触感", s.haptics) { v -> onUpdateSettings { it.copy(haptics=v) } }
-                SwitchRow("深色模式", s.darkTheme) { v -> onUpdateSettings { it.copy(darkTheme=v) } }
+    var page by rememberSaveable { mutableStateOf<Section?>(null) }
+    var palette by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    fun back() {
+        focus.clearFocus()
+        page=null
+    }
+    BackHandler(enabled=page!=null) { back() }
+    if(palette) PaletteDialog(s,onUpdateSettings) { palette=false }
+    AnimatedContent(targetState=page, modifier=Modifier.fillMaxSize(),
+        transitionSpec={
+            val direction = if(targetState==null) -1 else 1
+            (fadeIn()+slideInHorizontally { direction*it/6 }) togetherWith fadeOut()
+        },label="settings") { target ->
+        Column(Modifier.fillMaxSize().padding(horizontal=16.dp).imePadding()) {
+            if (target==null) PageHeading("设置")
+            else Row(Modifier.fillMaxWidth().heightIn(min=70.dp),verticalAlignment=Alignment.CenterVertically) {
+                RoundTool(Icons.Outlined.ArrowBack,"返回设置",::back)
+                Spacer(Modifier.width(10.dp))
+                Text(target.title,fontSize=21.sp,fontWeight=FontWeight.SemiBold)
             }
-        }
-        item {
-            Panel("专注环境音") {
-                val codes = listOf("off","white","brown","waves")
-                Options(listOf("关闭","白噪音","棕噪音","海浪"), codes.indexOf(s.ambient)) { i ->
-                    onUpdateSettings { it.copy(ambient=codes[i]) }
-                }
-                Volume("环境音量",s.ambientVolume) { v -> onUpdateSettings { it.copy(ambientVolume=v) } }
-                Text("专注和正计时期间循环播放。暂停或休息时停止。播放期间会显示常驻通知。",
-                    style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-            }
-        }
-        item {
-            Panel("结束铃声") {
-                val tones = listOf("水晶","和弦","木音","暮色")
-                Text("专注结束")
-                Options(tones,s.focusTone) { i -> onUpdateSettings { it.copy(focusTone=i) } }
-                Text("休息结束")
-                Options(tones,s.breakTone) { i -> onUpdateSettings { it.copy(breakTone=i) } }
-                Volume("铃声音量",s.cueVolume) { v -> onUpdateSettings { it.copy(cueVolume=v) } }
-                Text("在下方提醒设置中开启提示音和试听。",style=MaterialTheme.typography.bodySmall)
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("计时时长", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    if (locked) {
-                        Text(
-                            "计时进行中，请先重置或完成当前阶段后再修改时长。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=20.dp),
+                verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                when(target) {
+                    null, Section.THEME, Section.UPDATE -> Directory(
+                        state = state,
+                        exact = exactAlarmAllowed,
+                        appVersion = appVersion,
+                        checkingUpdate = checkingUpdate,
+                        availableUpdateVersion = availableUpdateVersion
+                    ) {
+                        when (it) {
+                            Section.THEME -> palette = true
+                            Section.UPDATE -> onCheckUpdate()
+                            else -> page = it
+                        }
                     }
-                    DurationField("专注时长（分钟）", s.focusMinutes, 1, 180, !locked) { v ->
-                        onUpdateSettings { it.copy(focusMinutes = v) }
+                    Section.DISPLAY -> Panel {
+                        SwitchRow("深色模式",s.darkTheme) { v -> onUpdateSettings { it.copy(darkTheme=v) } }
+                        SwitchRow("开始计时后进入沉浸模式",s.autoImmersive) { v -> onUpdateSettings { it.copy(autoImmersive=v) } }
+                        SwitchRow("沉浸模式下屏幕常亮",s.keepAwake) { v -> onUpdateSettings { it.copy(keepAwake=v) } }
+                        SwitchRow("操作触感",s.haptics) { v -> onUpdateSettings { it.copy(haptics=v) } }
                     }
-                    DurationField("短休息（分钟）", s.shortBreakMinutes, 1, 60, !locked) { v ->
-                        onUpdateSettings { it.copy(shortBreakMinutes = v) }
+                    Section.GOAL -> Panel {
+                        DurationField("每日专注（分钟）",s.goalMinutes,1,1440,true) { v ->
+                            onUpdateSettings { it.copy(goalMinutes=v) }
+                        }
+                        Hint("专注页的进度条和统计热力图会使用这个目标。")
                     }
-                    DurationField("长休息（分钟）", s.longBreakMinutes, 1, 120, !locked) { v ->
-                        onUpdateSettings { it.copy(longBreakMinutes = v) }
+                    Section.TIMER -> Panel {
+                        if(locked) Hint("完成或重置当前计时后，可以调整时长。")
+                        DurationField("专注（分钟）",s.focusMinutes,1,180,!locked) { v -> onUpdateSettings { it.copy(focusMinutes=v) } }
+                        DurationField("短休息（分钟）",s.shortBreakMinutes,1,60,!locked) { v -> onUpdateSettings { it.copy(shortBreakMinutes=v) } }
+                        DurationField("长休息（分钟）",s.longBreakMinutes,1,120,!locked) { v -> onUpdateSettings { it.copy(longBreakMinutes=v) } }
+                        DurationField("长休息间隔（轮）",s.roundsBeforeLongBreak,1,12,true) { v -> onUpdateSettings { it.copy(roundsBeforeLongBreak=v) } }
+                        SwitchRow("自动进入下一阶段",s.autoAdvance) { v -> onUpdateSettings { it.copy(autoAdvance=v) } }
                     }
-                    DurationField("长休息间隔（轮）", s.roundsBeforeLongBreak, 1, 12, true) { v ->
-                        onUpdateSettings { it.copy(roundsBeforeLongBreak = v) }
+                    Section.AMBIENT -> Panel {
+                        AmbientOptions(s,onUpdateSettings)
+                        Hint("专注和正计时期间循环播放。暂停或休息时停止。播放期间保留常驻通知。")
+                        HeadphoneSetting(s,onUpdateSettings)
                     }
-                    HorizontalDivider()
-                    SwitchRow("自动进入下一阶段", s.autoAdvance) { v ->
-                        onUpdateSettings { it.copy(autoAdvance = v) }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("震动与提示音提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    SwitchRow("后台计时与常驻倒计时", s.countdownNotification) { v ->
-                        onUpdateSettings { it.copy(countdownNotification = v) }
-                    }
-                    if (!s.countdownNotification && s.ambient == "off") {
-                        Text(if (exactAlarmAllowed) "后台仅使用系统闹钟提醒。" else "未开启精确闹钟，息屏后提醒可能延迟。",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    SwitchRow("结束时发送通知", s.finishedNotification) { v ->
-                        onUpdateSettings { it.copy(finishedNotification = v) }
-                    }
-
-                    HorizontalDivider()
-                    Text(
-                        "专注结束提醒",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    SwitchRow("专注结束时震动（3 段强震）", s.finishedVibration) { v ->
-                        onUpdateSettings { it.copy(finishedVibration = v) }
-                    }
-                    SwitchRow("专注结束时播放提示音", s.finishedSound) { v ->
-                        onUpdateSettings { it.copy(finishedSound = v) }
-                    }
-
-                    HorizontalDivider()
-                    Text(
-                        "休息结束提醒（短休息 / 长休息）",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    SwitchRow("休息结束时震动（2 段轻震）", s.breakFinishedVibration) { v ->
-                        onUpdateSettings { it.copy(breakFinishedVibration = v) }
-                    }
-                    SwitchRow("休息结束时播放提示音", s.breakFinishedSound) { v ->
-                        onUpdateSettings { it.copy(breakFinishedSound = v) }
-                    }
-
-                    SwitchRow("仅耳机播放铃声与环境音", s.headphonesOnly) { v ->
-                        onUpdateSettings { it.copy(headphonesOnly = v) }
-                    }
-                    Text("使用媒体音量。仅耳机模式下，无法确认耳机输出时静音。蓝牙音箱也可能被识别为耳机；需要绝对安静时请只开震动。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    listOf(true, false).forEach { focus ->
-                        val label = if (focus) "专注" else "休息"
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(onClick = { onTestSound(focus) }, modifier = Modifier.weight(1f)) {
-                                Text(label + "试听")
+                    Section.ALERTS -> {
+                        listOf(true,false).forEach { work ->
+                            Panel(if(work) "专注结束" else "休息结束") {
+                                SwitchRow("播放提示音",if(work) s.finishedSound else s.breakFinishedSound) { v ->
+                                    onUpdateSettings { if(work) it.copy(finishedSound=v) else it.copy(breakFinishedSound=v) }
+                                }
+                                Options(listOf("水晶","和弦","木音","暮色"),if(work) s.focusTone else s.breakTone) { i ->
+                                    onUpdateSettings { if(work) it.copy(focusTone=i) else it.copy(breakTone=i) }
+                                }
+                                SwitchRow(if(work) "三段强震" else "两段轻震",if(work) s.finishedVibration else s.breakFinishedVibration) { v ->
+                                    onUpdateSettings { if(work) it.copy(finishedVibration=v) else it.copy(breakFinishedVibration=v) }
+                                }
+                                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    FilledTonalButton({onTestSound(work)},Modifier.weight(1f)) { Text("试听") }
+                                    FilledTonalButton({onTestVibration(work)},Modifier.weight(1f)) { Text("试震") }
+                                }
                             }
-                            FilledTonalButton(onClick = { onTestVibration(focus) }, modifier = Modifier.weight(1f)) {
-                                Text(label + "试震")
+                        }
+                        Panel {
+                            Volume("铃声音量",s.cueVolume) { v -> onUpdateSettings { it.copy(cueVolume=v) } }
+                            HeadphoneSetting(s,onUpdateSettings)
+                        }
+                    }
+                    Section.NOTICE -> Panel {
+                        SwitchRow("常驻倒计时通知",s.countdownNotification) { v -> onUpdateSettings { it.copy(countdownNotification=v) } }
+                        SwitchRow("结束时发送通知",s.finishedNotification) { v -> onUpdateSettings { it.copy(finishedNotification=v) } }
+                        Hint(when {
+                            !exactAlarmAllowed -> "未开启精确闹钟，熄屏后提醒可能延迟。"
+                            s.ambient!="off" -> "播放环境音时需要保留常驻通知。"
+                            !s.countdownNotification -> "后台仅使用系统闹钟提醒。"
+                            else -> "精确闹钟已开启。熄屏时通知显示预计结束时间。"
+                        })
+                        FilledTonalButton(onClick=onOpenNotifications,modifier=Modifier.fillMaxWidth()) { Text("系统通知设置") }
+                        if (!exactAlarmAllowed) OutlinedButton(onClick=onOpenExactAlarmSettings,
+                            modifier=Modifier.fillMaxWidth()) { Text("开启精确闹钟") }
+                    }
+                    Section.DATA -> {
+                        Panel("完整备份 · JSON") {
+                            Hint("${state.tasks.size} 项任务 · ${state.records.size} 条专注记录。导入会合并去重，并采用备份中的设置。")
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(onExportBackupJson,Modifier.weight(1f)) { Text("导出备份") }
+                                OutlinedButton(onImportBackupJson,Modifier.weight(1f)) { Text("导入备份") }
+                            }
+                        }
+                        Panel("专注统计 · CSV") {
+                            Hint("仅包含统计记录。需要换机或恢复设置时请使用完整备份。")
+                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(onExportFocusCsv,Modifier.weight(1f),enabled=state.records.isNotEmpty()) { Text("导出统计") }
+                                OutlinedButton(onImportFocusCsv,Modifier.weight(1f)) { Text("导入统计") }
                             }
                         }
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenNotifications,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("系统通知设置") }
-                        OutlinedButton(
-                            onClick = onOpenExactAlarmSettings,
-                            enabled = !exactAlarmAllowed,
-                            modifier = Modifier.weight(1f)
-                        ) { Text(if (exactAlarmAllowed) "精确闹钟：已开启" else "开启精确闹钟") }
-                    }
                 }
             }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("数据导入与导出", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "当前共 ${state.tasks.size} 项任务 · ${state.records.size} 条专注记录，导入时会自动去重合并",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onExportFocusCsv,
-                            modifier = Modifier.weight(1f),
-                            enabled = state.records.isNotEmpty()
-                        ) { Text("导出统计 CSV") }
-                        OutlinedButton(
-                            onClick = onImportFocusCsv,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("导入统计 CSV") }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilledTonalButton(
-                            onClick = onExportBackupJson,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("导出完整备份") }
-                        OutlinedButton(
-                            onClick = onImportBackupJson,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("导入完整备份") }
-                    }
-                }
-            }
-        }
-
-        item {
-            Text(
-                text = "Focus 专注 · 3.3.1",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
         }
     }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+}
+
+@Composable
+private fun HeadphoneSetting(s: TimerSettings, save: ((TimerSettings)->TimerSettings)->Unit) {
+    SwitchRow("仅耳机播放铃声与环境音",s.headphonesOnly) { v -> save { it.copy(headphonesOnly=v) } }
+    Hint("使用媒体音量。仅耳机模式下，无法确认耳机输出时静音。蓝牙音箱也可能被识别为耳机。")
+}
+
+@Composable
+fun AmbientOptions(s: TimerSettings, save: ((TimerSettings)->TimerSettings)->Unit) {
+    Options(soundNames,soundCodes.indexOf(s.ambient)) { i -> save { it.copy(ambient=soundCodes[i]) } }
+    Volume("环境音量",s.ambientVolume) { v -> save { it.copy(ambientVolume=v) } }
 }
 
 @Composable

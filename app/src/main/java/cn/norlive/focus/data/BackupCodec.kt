@@ -33,6 +33,8 @@ internal object BackupCodec {
             put("roundsBeforeLongBreak", state.settings.roundsBeforeLongBreak)
             put("autoAdvance", state.settings.autoAdvance)
             put("darkTheme", state.settings.darkTheme)
+            put("themeHex", state.settings.themeHex)
+            put("chartPalette", state.settings.chartPalette)
             put("countdownNotification", state.settings.countdownNotification)
             put("finishedNotification", state.settings.finishedNotification)
             put("finishedVibration", state.settings.finishedVibration)
@@ -108,6 +110,8 @@ internal object BackupCodec {
                     roundsBeforeLongBreak = sObj.optInt("roundsBeforeLongBreak", 4).coerceIn(1, 12),
                     autoAdvance = sObj.optBoolean("autoAdvance", false),
                     darkTheme = sObj.optBoolean("darkTheme", false),
+                    themeHex = normalizeTheme(sObj.optString("themeHex", "")) ?: DEFAULT_THEME,
+                    chartPalette = sObj.optInt("chartPalette", 0).takeIf { it in 0..2 } ?: 0,
                     countdownNotification = sObj.optBoolean("countdownNotification", true),
                     finishedNotification = sObj.optBoolean("finishedNotification", true),
                     finishedVibration = focusVib,

@@ -1,6 +1,28 @@
-# Focus 专注 3.3.1
+# Focus 专注 3.4.x
 
-基于 Norlive666/Todo 的 3.3.0（e0545e30），修复后台到期和通知显示，换用 D 款双番茄图标。Android 8.0 及以上，原生 Kotlin、Compose、Room。工程包含音频资源、测试和 GitHub Actions，不包含 APK 或签名密钥。
+基于 3.4.0，保留双番茄图标、主题配色、后台闹钟、Room 数据库与本地音频，并新增固定签名直接覆盖安装、GitHub Releases 自动发布与应用内检查更新/下载安装功能。支持 Android 8.0 及以上。
+
+## 自动构建与版本更新
+
+- **单包固定签名与覆盖安装**：`debug` 与 `release` 统一使用包名 `cn.norlive.focus` 与仓库内固定签名密钥（`app/focus_release.keystore`），每次推送至 `main`/`master` 自动生成单个签名安装包 `Focus_v3.4.<run_number>.apk` 并发布到 GitHub Releases，后续版本可直接覆盖安装并完整保留本地数据。
+- **应用内更新检测与下载**：应用启动时自动静默检查 GitHub Releases 最新版本，也可在「设置 → 检查更新」手动检查。发现新版本时支持应用内直连下载（自动优先国内加速镜像 `ghfast.top` / `gh-proxy.com` 并回退 GitHub 官方源）、进度展示与自动拉起系统安装器覆盖安装，同时保留浏览器备用下载入口。
+
+## 3.4.0 界面与设置
+
+专注、任务、统计、设置共用同一主题色。默认雾紫，背景向白色渐变，深色模式会调整亮度。专注页的耳机按钮可调环境音，点击表盘可进入沉浸模式。任务列表点名称选中，点铅笔编辑。统计页保留今日、近 7 天、近 30 天，可按箭头翻页，点击柱形图查看该时段的分布，再点一次回到整段时间。
+
+| 设置入口 | 内容 |
+| --- | --- |
+| 主题颜色 | 16 种预设、RGB 滑杆、六位十六进制色值、独立的扇形图配色 |
+| 显示与交互 | 深色模式、自动沉浸、常亮、操作触感 |
+| 计时与休息 | 专注、短休息、长休息、轮数间隔、自动切换阶段 |
+| 每日目标 | 每天的目标分钟数 |
+| 专注环境音 | 白噪音、棕噪音、海浪、音量、仅耳机播放 |
+| 铃声与震动 | 分别设置专注和休息结束时的提示音、震动，支持试听和试震 |
+| 通知与后台计时 | 常驻通知、结束通知、系统通知和精确闹钟权限 |
+| 数据导入与导出 | JSON 完整备份及 CSV 统计记录 |
+
+主题设置保存在已有 Room 检查点中，完整 JSON 备份也包含主题色和扇形图配色。旧备份缺少新字段时采用默认配色。无需重建数据库。
 
 ## 3.3.1 后台计时
 
@@ -16,12 +38,12 @@
 
 在干净的测试模拟器中运行 BackgroundExpiryTest 可单独检查无 Activity、无前台服务时系统闹钟到期能否落库。此用例需要精确闹钟权限并会创建测试记录，约需 66 秒。仅在测试设备使用 connectedDebugAndroidTest。
 
-## 从 3.3.0 或 2.2.1 更新
+## 从 3.3.x 或 2.2.1 更新
 
 1. 在旧版「设置 → 数据导入与导出」导出完整 JSON，核对文件已保存。建议先完成正在运行的计时。CSV 只用于统计，无法完整恢复任务、暂停区间和设置。
-2. 包名和签名相同的 3.3.0 可直接覆盖升级，数据库结构未变。2.2.1 会在首次打开时自动迁移。原版 SharedPreferences 保留，首次导入使用单个数据库事务，后续仅读取 Room。
+2. 包名和签名相同的 3.3.x 可直接覆盖升级，数据库结构未变。2.2.1 会在首次打开时自动迁移。原版 SharedPreferences 保留，首次导入使用单个数据库事务，后续仅读取 Room。
 3. 测试包为 cn.norlive.focus.preview，正式包为 cn.norlive.focus。不同的包名之间需手动导入 JSON。测试构建默认使用临时调试密钥，签名可能随运行环境变化。若提示签名冲突，先确认旧版 JSON 在外部可读，再处理旧安装。不要在没有备份时清除旧数据。
-4. 手动导入会合并任务和记录并采用备份中的设置，不恢复旧的运行中会话。3.3 备份不能用 2.2.1 直接读取。旧记录缺少分类时按未分类处理。
+4. 手动导入会合并任务和记录并采用备份中的设置，不恢复旧的运行中会话。3.x 备份不能用 2.2.1 直接读取。旧记录缺少分类时按未分类处理。
 
 ## 功能入口
 
@@ -51,19 +73,19 @@ gradle --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest
 gradle --no-daemon connectedDebugAndroidTest
 ```
 
-上传时保留隐藏目录 .github，确保 app、settings.gradle 与 .github 直接位于仓库根目录。推送 main、master 或 fix/*，或手动运行 Build Android APK。工作流运行 JVM 测试，构建预览 APK 及测试 APK。下载 Artifacts 下的 Focus-3.3.1-preview，解压得到 app-debug.apk。
+上传时保留隐藏目录 .github，确保 app、settings.gradle 与 .github 直接位于仓库根目录。推送 main、master 或 fix/*，或手动运行 Build Android APK。工作流运行 JVM 测试，构建预览 APK 及测试 APK。下载 Artifacts 下的 Focus-3.4.0-preview，解压得到 app-debug.apk。
 
-如使用增量补丁，在原仓库 3.3.0 的干净工作区中执行下列命令。请将路径换成下载位置，完整源码和补丁任选一种。
+如使用增量补丁，在原仓库 3.3.1 的干净工作区中执行下列命令。请将路径换成下载位置，完整源码和补丁任选一种。
 
 ```bash
-git switch -c fix/focus-3.3.1
-git apply --check ../Focus-3.3.1.patch
-git apply --index ../Focus-3.3.1.patch
-git commit -m "Focus 3.3.1"
-git push -u origin fix/focus-3.3.1
+git switch -c fix/focus-3.4.0
+git apply --check ../Focus-3.4.0.patch
+git apply --index ../Focus-3.4.0.patch
+git commit -m "Focus 3.4.0"
+git push -u origin fix/focus-3.4.0
 ```
 
-正式签名沿用 2.2.1 的配置。使用自己的未公开发布密钥，在 GitHub Actions Secrets 中设置 FOCUS_KEYSTORE_BASE64、FOCUS_STORE_PASSWORD、FOCUS_KEY_ALIAS、FOCUS_KEY_PASSWORD。main 非 PR 构建会额外生成 Focus-3.3.1-release。本地用签名文件绝对路径 FOCUS_STORE_FILE 配合其余三项配置。不要使用此前已公开的密钥。
+正式签名沿用 2.2.1 的配置。使用自己的未公开发布密钥，在 GitHub Actions Secrets 中设置 FOCUS_KEYSTORE_BASE64、FOCUS_STORE_PASSWORD、FOCUS_KEY_ALIAS、FOCUS_KEY_PASSWORD。main 非 PR 构建会额外生成 Focus-3.4.0-release。本地用签名文件绝对路径 FOCUS_STORE_FILE 配合其余三项配置。不要使用此前已公开的密钥。
 
 ## 实现与验证范围
 

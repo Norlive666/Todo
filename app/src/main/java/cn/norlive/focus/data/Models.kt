@@ -20,6 +20,8 @@ data class TimerSettings(
     val roundsBeforeLongBreak: Int = 4,
     val autoAdvance: Boolean = false,
     val darkTheme: Boolean = false,
+    val themeHex: String = DEFAULT_THEME,
+    val chartPalette: Int = 0,
     val countdownNotification: Boolean = true,
     val finishedNotification: Boolean = true,
     val finishedVibration: Boolean = true,

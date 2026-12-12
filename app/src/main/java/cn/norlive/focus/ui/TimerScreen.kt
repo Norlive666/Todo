@@ -6,7 +6,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.res.painterResource
+import cn.norlive.focus.R
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -50,54 +51,48 @@ private fun display(timer: TimerSnapshot): Int {
 }
 
 @Composable
-private fun accent(state: AppState): Color {
-    val dark = state.settings.darkTheme
-    val target = when (state.timer.mode) {
-        TimerMode.FOCUS -> colors.primary
-        TimerMode.SHORT_BREAK -> if (dark) Color(0xFF78DAB6) else Color(0xFF107657)
-        TimerMode.LONG_BREAK -> if (dark) Color(0xFF96B9FF) else Color(0xFF4266AE)
-        TimerMode.STOPWATCH -> if (dark) Color(0xFFC7AAFF) else Color(0xFF7450A8)
-    }
-    return animateColorAsState(target, tween(350), label = "accent").value
-}
-
-@Composable
-private fun Dial(t: TimerSnapshot, accent: Color, goal: Int, full: () -> Unit) {
+private fun Dial(t: TimerSnapshot, accent: Color, goal: Int, round: Int, full: () -> Unit) {
     val seconds = display(t)
     val fraction = if (t.isStopwatch) seconds.toFloat() / (goal * 60)
-        else 1f - seconds.toFloat()/t.totalSeconds.coerceAtLeast(1)
+        else seconds.toFloat()/t.totalSeconds.coerceAtLeast(1)
     val progress = animateFloatAsState(fraction.coerceIn(0f,1f), tween(550), label = "arc")
     val track = colors.surfaceVariant
-    BoxWithConstraints(Modifier.widthIn(max=304.dp).fillMaxWidth().aspectRatio(1f)
+    BoxWithConstraints(Modifier.widthIn(max=272.dp).fillMaxWidth().aspectRatio(1f)
         .clickable(onClickLabel = "进入沉浸模式", onClick = full), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = size.minDimension / 2
-            val w = r * .071f
+            val w = r * .044f
             val c = center
             val a = progress.value * 360f
-            drawCircle(accent.copy(alpha=.055f), r * .85f)
+
             drawCircle(track, r - w/2, style = Stroke(w))
             if (a > 0f) drawArc(accent,-90f,a,false,topLeft = Offset(w/2,w/2),
                 size = androidx.compose.ui.geometry.Size(size.width-w,size.height-w),style=Stroke(w,cap=StrokeCap.Round))
             repeat(60) { i ->
                 val angle = (i-15)*PI/30
                 val d = Offset(cos(angle).toFloat(),sin(angle).toFloat())
-                drawLine(accent.copy(alpha=if (i%5==0) .72f else .26f),c+d*(r*.87f),
+                drawLine(accent.copy(alpha=if (i%5==0) .32f else .14f),c+d*(r*.87f),
                     c+d*(r*(if(i%5==0) .807f else .843f)),if (i%5==0) 2.dp.toPx() else 1.dp.toPx())
             }
             val angle = (a - 90)*PI/180
             val tip = c + Offset(cos(angle).toFloat(),sin(angle).toFloat())*(r-w/2)
-            drawCircle(accent,w*.6f,tip)
-            drawCircle(Color.White,w*.23f,tip)
+            drawCircle(Color.White,w*1.23f,tip)
+            drawCircle(accent,w*.91f,tip)
         }
         val size = maxWidth.value * (if (seconds >= 36000) .125f else if (seconds >= 3600) .15f else .205f)
         Column(horizontalAlignment=Alignment.CenterHorizontally) {
-            Text(when { t.isRunning -> t.mode.label+"中"; t.isStarted -> "已暂停"; else -> "准备就绪" },
-                style=MaterialTheme.typography.labelLarge, color=accent)
-            Text(clock(seconds),fontWeight=FontWeight.SemiBold, maxLines=1,
+            Image(painterResource(R.drawable.ic_focus_fg),null,Modifier.size(39.dp).graphicsLayer {
+                scaleX=2.1f; scaleY=2.1f
+            })
+            Text(clock(seconds),fontWeight=FontWeight.Normal,maxLines=1,
                 style=MaterialTheme.typography.displayMedium.copy(fontFeatureSettings="tnum",letterSpacing=(-1).sp),
-                fontSize=(size / LocalDensity.current.fontScale).sp, lineHeight=(size*1.26f/LocalDensity.current.fontScale).sp)
-            Icon(Icons.Rounded.Fullscreen, "沉浸模式", tint=colors.onSurfaceVariant, modifier=Modifier.size(21.dp))
+                fontSize=(size/LocalDensity.current.fontScale).sp,lineHeight=(size*1.24f/LocalDensity.current.fontScale).sp)
+            Text(when {
+                t.isRunning -> t.mode.label+"中"
+                t.isStarted -> "已暂停"
+                t.mode==TimerMode.FOCUS -> "第 ${round+1} 个番茄"
+                else -> t.mode.label
+            },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
         }
     }
 }
@@ -109,7 +104,12 @@ fun TimerScreen(state: AppState, date: LocalDate, notifications: Boolean, exact:
     val context = LocalContext.current
     val t = state.timer
     val s = state.settings
-    val accent = accent(state)
+    val accent = colors.primary
+    var ambient by remember { mutableStateOf(false) }
+    val rounds = remember(state.records,date) {
+        val zone=java.time.ZoneId.systemDefault()
+        state.records.count { !it.stopwatch && java.time.Instant.ofEpochMilli(it.endMillis-1).atZone(zone).toLocalDate()==date }
+    }
     val total = remember(state.records,date) { dailySeconds(state.records,date,date)[date] ?: 0 }
     val selected = state.tasks.find { it.id == state.selectedTaskId }
     var picking by remember { mutableStateOf(false) }
@@ -135,94 +135,94 @@ fun TimerScreen(state: AppState, date: LocalDate, notifications: Boolean, exact:
         }}, confirmButton={TextButton(onClick={picking=false;adding=true}) {Text("新建任务")}},
         dismissButton={TextButton(onClick={picking=false}){Text("关闭")}})
     if (adding) TaskEditor(null, state, { adding=false }, submit)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding=PaddingValues(18.dp),
-        verticalArrangement=Arrangement.spacedBy(16.dp), horizontalAlignment=Alignment.CenterHorizontally) {
-        item {
-            PageHeading("今日专注", "${date.monthValue} 月 ${date.dayOfMonth} 日  ·  " + duration(total)) {
-                Surface(shape=CircleShape,color=accent.copy(alpha=.11f)) {
-                    Text(if (total>=s.goalMinutes*60) "今日达标" else "${total/60} / ${s.goalMinutes} 分",
-                        modifier=Modifier.padding(horizontal=13.dp, vertical=8.dp), color=accent,
-                        style=MaterialTheme.typography.labelLarge)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(progress={ (total/(60f*s.goalMinutes)).coerceIn(0f,1f) },
-                modifier=Modifier.fillMaxWidth().height(6.dp),color=accent,trackColor=colors.surfaceVariant)
-        }
-        item {
-            Surface(shape=RoundedCornerShape(22.dp),color=colors.surface) {
-                Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                    TimerMode.entries.forEach { mode ->
-                        val active = t.mode==mode
-                        Surface(onClick={ if (!active) { feedback(); if(t.isStarted)target=mode else change(mode) } },
-                            shape=RoundedCornerShape(18.dp), modifier=Modifier.weight(1f),
-                            color=if(active)accent.copy(alpha=.15f) else Color.Transparent) {
-                            Box(Modifier.heightIn(min=42.dp),contentAlignment=Alignment.Center) {
-                                Text(mode.label,color=if(active)accent else colors.onSurfaceVariant,
-                                    fontWeight=if(active)FontWeight.Bold else FontWeight.Normal,fontSize=14.sp)
+    if(ambient) AlertDialog(onDismissRequest={ambient=false},title={Text("专注环境音")},
+        text={Column {
+            AmbientOptions(s) { update -> submit { FocusStore.updateSettings(it,update) } }
+        }},confirmButton={TextButton(onClick={ambient=false}) {Text("完成")}})
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val diameter=(maxHeight*.42f).coerceIn(206.dp,272.dp)
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min=maxHeight)
+            .padding(horizontal=19.dp).padding(bottom=20.dp),horizontalAlignment=Alignment.CenterHorizontally,
+            verticalArrangement=Arrangement.SpaceBetween) {
+            Column {
+                PageHeading("专注") { RoundTool(Icons.Rounded.Fullscreen,"沉浸模式",full) }
+                Surface(shape=CircleShape,color=colors.surface.copy(alpha=.66f),modifier=Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(4.dp)) {
+                        TimerMode.entries.forEach { mode ->
+                            val active = t.mode==mode
+                            Surface(onClick={
+                                if(!active) {feedback();if(t.isStarted)target=mode else change(mode)}
+                            },shape=CircleShape,modifier=Modifier.weight(1f),
+                                color=if(active) colors.surface else Color.Transparent) {
+                                Box(Modifier.heightIn(min=38.dp),contentAlignment=Alignment.Center) {
+                                    Text(mode.label,color=if(active)colors.onPrimaryContainer else colors.onSurfaceVariant,
+                                        fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal,fontSize=14.sp)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if (!exact && !t.isStopwatch) item {
-            TextButton(onClick = { TimerAlertHelper.openExactAlarmSettings(context) }) {
-                Text("锁屏后提醒可能延迟，点此开启精确闹钟")
+            Box(Modifier.padding(vertical=12.dp).widthIn(max=diameter)) {
+                Dial(t,accent,s.goalMinutes,rounds,full)
             }
-        }
-        item { Dial(t, accent, s.goalMinutes,full) }
-        item {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),
-                verticalAlignment=Alignment.CenterVertically) {
-                Button(onClick=toggle,modifier=Modifier.weight(1f).height(56.dp),
-                    colors=ButtonDefaults.buttonColors(containerColor=accent,
-                        contentColor=if (s.darkTheme) Color(0xFF15171A) else Color.White)) {
+            val pinned=t.isStarted && t.mode.isWork
+            Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                Row(Modifier.clickable(onClickLabel="选择任务") {picking=true}.padding(10.dp),
+                    horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(accent,CircleShape))
+                    Text(if(pinned) t.activeTaskName.ifBlank{"自由专注"} else selected?.name?:"自由专注",
+                        Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        fontWeight=FontWeight.Medium,fontSize=17.sp)
+                    Icon(Icons.Rounded.ExpandMore,null,modifier=Modifier.size(18.dp))
+                }
+                if(pinned && t.activeTaskId!=selected?.id)
+                    Text("下一轮 · "+(selected?.name?:"自由专注"),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        color=colors.onPrimaryContainer,style=MaterialTheme.typography.bodySmall)
+            }
+            Row(Modifier.widthIn(max=316.dp).fillMaxWidth().padding(vertical=12.dp),
+                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                FilledTonalIconButton(onClick={ambient=true},modifier=Modifier.size(46.dp)) {
+                    Icon(Icons.Rounded.Headphones,"环境音",tint=if(s.ambient=="off") colors.onSurfaceVariant else colors.primary)
+                }
+                Button(onClick=toggle,modifier=Modifier.weight(1f).heightIn(min=52.dp),
+                    contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp)) {
                     Icon(if(t.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(when {t.isRunning->"暂停"; t.isStarted->"继续"; t.isStopwatch->"开始计时"; else->"开始"+t.mode.label })
+                    Spacer(Modifier.width(5.dp))
+                    Text(when {t.isRunning->"暂停";t.isStarted->"继续";t.isStopwatch->"开始计时";else->"开始"+t.mode.label})
                 }
-                if (t.isStopwatch && t.isStarted) {
-                    OutlinedButton(onClick={
-                        if(t.displaySeconds(System.currentTimeMillis())<1)
-                            android.widget.Toast.makeText(context,"至少计时 1 秒",android.widget.Toast.LENGTH_SHORT).show()
-                        else submit { FocusStore.finishStopwatch(it) }
-                    },modifier=Modifier.height(56.dp)) { Text("保存") }
-                }
-                FilledTonalIconButton(onClick={ target=t.mode }, enabled=t.isStarted, modifier=Modifier.size(54.dp)) {
+                FilledTonalIconButton(onClick={target=t.mode},enabled=t.isStarted,modifier=Modifier.size(46.dp)) {
                     Icon(Icons.Rounded.Refresh,"重置")
                 }
             }
-        }
-        item {
-            Surface(onClick={picking=true},shape=RoundedCornerShape(22.dp),color=colors.surface) {
-                Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Checklist,null,tint=accent)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if(t.mode.isWork&&t.isStarted) "本轮任务  ·  点击选下一轮" else "选择任务",
-                            style=MaterialTheme.typography.labelMedium,color=colors.onSurfaceVariant)
-                        Text(if(t.mode.isWork&&t.isStarted)t.activeTaskName.ifBlank{"自由专注"}
-                            else selected?.name ?: "自由专注", maxLines=1, overflow=TextOverflow.Ellipsis,
-                            fontWeight=FontWeight.SemiBold)
-                        if(t.isStarted&&t.mode.isWork&&t.activeTaskId!=selected?.id)
-                            Text("下一轮  ·  "+(selected?.name?:"自由专注"),color=accent)
-                    }
-                    Icon(Icons.Rounded.ChevronRight,null)
+            if(t.isStopwatch && t.isStarted) OutlinedButton(onClick={
+                if(t.displaySeconds(System.currentTimeMillis())<1)
+                    android.widget.Toast.makeText(context,"至少计时 1 秒",android.widget.Toast.LENGTH_SHORT).show()
+                else submit { FocusStore.finishStopwatch(it) }
+            }) { Text("保存正计时") }
+            if(!exact && !t.isStopwatch) TextButton(onClick={TimerAlertHelper.openExactAlarmSettings(context)}) {
+                Text("锁屏后提醒可能延迟，点此开启精确闹钟")
+            }
+            if(!notifications && s.countdownNotification) TextButton(onClick={TimerAlertHelper.openNotificationSettings(context)}) {
+                Text("开启通知权限以查看后台计时")
+            }
+            val ratio=total/(60f*s.goalMinutes)
+            Column(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=6.dp),
+                verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    Text("今日专注",fontSize=14.sp)
+                    Text("${total/60} / ${s.goalMinutes} 分钟",fontSize=14.sp,color=colors.onPrimaryContainer)
+                }
+                Box(Modifier.fillMaxWidth().height(6.dp).background(colors.surfaceVariant,CircleShape)) {
+                    Box(Modifier.fillMaxWidth(ratio.coerceIn(0f,1f)).fillMaxHeight().background(accent,CircleShape))
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                    Text("已完成 $rounds 个番茄",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    val cycle=if(t.mode==TimerMode.LONG_BREAK) s.roundsBeforeLongBreak else state.cycleCount%s.roundsBeforeLongBreak
+                    Text(if(t.isStopwatch) "${(ratio*100).toInt()}%" else "当前周期  $cycle / ${s.roundsBeforeLongBreak} 轮",
+                        style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 }
             }
-        }
-        if(!t.isStopwatch) item {
-            Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
-                val done = if(t.mode==TimerMode.LONG_BREAK) s.roundsBeforeLongBreak else state.cycleCount%s.roundsBeforeLongBreak
-                repeat(s.roundsBeforeLongBreak) { i ->
-                    Box(Modifier.size(9.dp).background(if (i<done)accent else colors.outline,CircleShape))
-                }
-                Text("  $done / ${s.roundsBeforeLongBreak} 轮", style=MaterialTheme.typography.labelMedium)
-            }
-        }
-        if (!notifications && s.countdownNotification) item {
-            TextButton(onClick={TimerAlertHelper.openNotificationSettings(context)}) {Text("开启通知权限以查看后台计时")}
         }
     }
 }
@@ -233,7 +233,7 @@ fun DeskClock(state: AppState, toggle: () -> Unit, exit: () -> Unit, save: () ->
     val window = (LocalContext.current as? ComponentActivity)?.window
     val t = state.timer
     val sec = display(t)
-    val ink = Color(0xFFFFB79D)
+    val ink = lerp(colors.primary,Color.White,.48f)
     DisposableEffect(window,state.settings.keepAwake) {
         val controls = window?.let { WindowCompat.getInsetsController(it,view) }
         val old = view.keepScreenOn

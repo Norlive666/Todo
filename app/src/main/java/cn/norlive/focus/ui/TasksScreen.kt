@@ -5,7 +5,10 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -24,7 +27,7 @@ fun TasksScreen(state: AppState, select: (String?) -> Unit, feedback: () -> Unit
     var editing by remember { mutableStateOf<FocusTask?>(null) }
     var editor by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf<String?>(null) }
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(true) }
     val counts = remember(state.records) { taskCounts(state.records) }
     val categories = state.tasks.map { it.category }.distinct()
     val chosen = filter?.takeIf { it in categories }
@@ -32,57 +35,78 @@ fun TasksScreen(state: AppState, select: (String?) -> Unit, feedback: () -> Unit
     val pending = visible.filterNot { it.done }
     val done = visible.filter { it.done }
     if (editor) TaskEditor(editing,state,{editor=false},submit)
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(18.dp),
-        verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=16.dp)) {
         item {
-            PageHeading("任务", "${pending.size} 项待完成  ·  ${done.size} 项完成") {
-                FilledTonalButton(onClick={editing=null;editor=true}) {
-                    Icon(Icons.Rounded.Add,null)
-                    Text("新建")
+            PageHeading("我的任务") {
+                RoundTool(Icons.Rounded.Add,"新建任务") {editing=null;editor=true;filter=null}
+            }
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                (listOf<String?>(null)+categories).forEach { category ->
+                    val active=chosen==category
+                    Column(Modifier.clickable {filter=category}.padding(horizontal=9.dp,vertical=8.dp),
+                        horizontalAlignment=Alignment.CenterHorizontally) {
+                        Text(category?:"全部",color=if(active)colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,fontSize=15.sp)
+                        Spacer(Modifier.height(7.dp))
+                        Box(Modifier.size(20.dp,3.dp).background(if(active) colors.primary else
+                            androidx.compose.ui.graphics.Color.Transparent,CircleShape))
+                    }
                 }
             }
+            Text("待完成  ${pending.size}",color=colors.onSurfaceVariant,
+                style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(start=8.dp,top=15.dp,bottom=5.dp))
         }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                FilterChip(chosen==null,{filter=null},{Text("全部")})
-                categories.forEach { name ->
-                    FilterChip(chosen==name,{filter=name},{Text(name)},leadingIcon={CategoryDot(name)})
-                }
+        if(pending.isEmpty()) item {
+            Column(Modifier.fillMaxWidth().padding(vertical=56.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.CheckCircle,null,Modifier.size(42.dp),tint=colors.onPrimaryContainer)
+                Spacer(Modifier.height(12.dp))
+                Text(if(done.isEmpty()) "还没有任务" else "待办已全部完成",color=colors.onSurfaceVariant)
+                TextButton(onClick={editing=null;editor=true;filter=null}) { Text("＋ 新建任务") }
             }
-        }
-        if (pending.isEmpty()) item {
-            Panel { Text(if (done.isEmpty()) "新建一项任务，为它分配专注时间。" else "当前分类的待办已完成。") }
         }
         fun LazyListScope.rows(tasks: List<FocusTask>) {
-            items(tasks,key={it.id}) { task ->
-                val selected = task.id==state.selectedTaskId && !task.done
-                Surface(onClick={ if(task.done){editing=task;editor=true} else select(if(selected)null else task.id) },
-                    shape=RoundedCornerShape(22.dp),modifier=Modifier.fillMaxWidth().animateContentSize(),
-                    color=if(selected)colors.primaryContainer else colors.surface) {
-                    Row(Modifier.padding(horizontal=6.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Checkbox(task.done,{ checked -> feedback();submit { FocusStore.toggleTaskDone(it,task.id,checked) } })
-                        Column(Modifier.weight(1f)) {
-                            Text(task.name,fontWeight=FontWeight.SemiBold)
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                                CategoryDot(task.category)
-                                Text(task.category+" · ${counts[task.id]?:0}/${task.estimatedPomodoros} 番茄",
-                                    style=MaterialTheme.typography.labelMedium)
-                            }
+            itemsIndexed(tasks,key={_,task -> task.id}) { index,task ->
+                val selected=task.id==state.selectedTaskId && !task.done
+                if(index>0) HorizontalDivider(color=colors.outlineVariant)
+                Row(Modifier.fillMaxWidth().heightIn(min=80.dp).padding(vertical=6.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    IconButton(onClick={ feedback();submit { FocusStore.toggleTaskDone(it,task.id,!task.done) } }) {
+                        Icon(if(task.done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                            if(task.done)"撤销完成" else "完成任务",
+                            tint=if(task.done)colors.primary else colors.outline,modifier=Modifier.size(22.dp))
+                    }
+                    Column(Modifier.weight(1f).clickable {
+                        if(task.done){editing=task;editor=true} else select(if(selected)null else task.id)
+                    }.padding(vertical=7.dp)) {
+                        Text(task.name,maxLines=2,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Medium,
+                            color=when {task.done->colors.onSurfaceVariant;selected->colors.onPrimaryContainer;else->colors.onSurface},
+                            textDecoration=if(task.done)TextDecoration.LineThrough else null)
+                        Spacer(Modifier.height(5.dp))
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            CategoryDot(task.category)
+                            Text(task.category+"  ·  ${counts[task.id]?:0} / ${task.estimatedPomodoros} 个番茄",
+                                color=colors.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1,
+                                overflow=TextOverflow.Ellipsis)
                         }
-                        IconButton(onClick={editing=task;editor=true}) {Icon(Icons.Rounded.Edit,"编辑")}
-                        if(!task.done && !state.timer.isStarted) {
-                            IconButton(onClick={
-                                feedback()
-                                submit {
-                                    if(!FocusStore.state.value.timer.isStarted) {
-                                        FocusStore.selectTask(it,task.id)
-                                        if (!FocusStore.state.value.timer.mode.isWork)
-                                            FocusStore.switchMode(it, TimerMode.FOCUS)
-                                        FocusStore.startTimer(it)
-                                    }
+                    }
+                    if(!task.done) {
+                        IconButton(onClick={editing=task;editor=true}) {
+                            Icon(Icons.Rounded.Edit,"编辑",tint=colors.onSurfaceVariant,modifier=Modifier.size(17.dp))
+                        }
+                        if(!state.timer.isStarted) IconButton(onClick={
+                            feedback()
+                            submit {
+                                if(!FocusStore.state.value.timer.isStarted) {
+                                    FocusStore.selectTask(it,task.id)
+                                    if(!FocusStore.state.value.timer.mode.isWork) FocusStore.switchMode(it, TimerMode.FOCUS)
+                                    FocusStore.startTimer(it)
                                 }
-                                openTimer()
-                            }) {Icon(Icons.Rounded.PlayArrow,"开始计时",tint=colors.primary)}
+                            }
+                            openTimer()
+                        }) {
+                            Box(Modifier.size(36.dp).background(colors.primaryContainer,CircleShape),contentAlignment=Alignment.Center) {
+                                Icon(Icons.Rounded.PlayArrow,"开始计时",tint=colors.primary)
+                            }
                         }
                     }
                 }
@@ -91,11 +115,12 @@ fun TasksScreen(state: AppState, select: (String?) -> Unit, feedback: () -> Unit
         rows(pending)
         if(done.isNotEmpty()) item {
             TextButton(onClick={expanded=!expanded}) {
-                Text("已完成  ${done.size}")
-                Icon(if(expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null)
+                Text("已完成  ${done.size}",color=colors.onSurfaceVariant)
+                Icon(if(expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,null,tint=colors.onSurfaceVariant)
             }
         }
         if(expanded)rows(done)
+        item { Spacer(Modifier.height(18.dp)) }
     }
 }
 

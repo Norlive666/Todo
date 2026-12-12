@@ -17,11 +17,11 @@ import cn.norlive.focus.data.*
 val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
 
 @Composable
-fun PageHeading(title: String, sub: String, end: @Composable () -> Unit = {}) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+fun PageHeading(title: String, sub: String = "", end: @Composable () -> Unit = {}) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp).padding(horizontal = 4.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
-            Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Text(title, fontSize = 25.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
+            if (sub.isNotEmpty()) Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         end()
     }
@@ -29,9 +29,9 @@ fun PageHeading(title: String, sub: String, end: @Composable () -> Unit = {}) {
 
 @Composable
 fun Panel(title: String = "", body: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = colors.surface, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(19.dp), color = colors.surface, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            if (title.isNotEmpty()) Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             body()
         }
     }
@@ -52,4 +52,13 @@ fun duration(seconds: Int): String = when {
     seconds < 60 -> "${seconds} 秒"
     seconds < 3600 -> "${seconds/60} 分钟"
     else -> "${seconds/3600} 小时 ${seconds/60%60} 分"
+}
+
+@Composable
+fun RoundTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, click: () -> Unit) {
+    IconButton(onClick=click) {
+        Box(Modifier.size(40.dp).background(colors.surface,CircleShape), contentAlignment=Alignment.Center) {
+            Icon(icon,label,tint=colors.onSurface)
+        }
+    }
 }

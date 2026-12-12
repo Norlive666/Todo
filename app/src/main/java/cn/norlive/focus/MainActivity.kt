@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, "找不到文件选择器", Toast.LENGTH_LONG).show()
                     }
                 },
-                onThemeChanged = { dark -> applySystemBarColors(dark) }
+                onThemeChanged = ::applySystemBarColors
             )
         }
     }
@@ -191,10 +191,9 @@ class MainActivity : ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun applySystemBarColors(dark: Boolean) {
-        val barColor = if (dark) 0xFF16171A.toInt() else 0xFFF5F3EE.toInt()
-        window.statusBarColor = barColor
-        window.navigationBarColor = barColor
+    private fun applySystemBarColors(dark: Boolean, top: Int, bottom: Int) {
+        window.statusBarColor = top
+        window.navigationBarColor = bottom
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !dark
         controller.isAppearanceLightNavigationBars = !dark

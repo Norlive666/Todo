@@ -14,27 +14,33 @@ android {
         minSdk 26
         targetSdk 34
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        versionCode 34
-        versionName '3.3.1'
+        versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '100')
+        versionName(System.getenv('BUILD_VERSION') ?: '3.4.0')
     }
 
-    def signingPath = System.getenv('FOCUS_STORE_FILE')
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "Focus_v${variant.versionName}.apk"
+        }
+    }
+
     signingConfigs {
-        if (signingPath) {
-            privateRelease {
-                storeFile file(signingPath)
-                storePassword System.getenv('FOCUS_STORE_PASSWORD')
-                keyAlias System.getenv('FOCUS_KEY_ALIAS')
-                keyPassword System.getenv('FOCUS_KEY_PASSWORD')
-            }
+        release {
+            storeFile file('focus_release.keystore')
+            storePassword 'focusrelease'
+            keyAlias 'focus'
+            keyPassword 'focusrelease'
+            v1SigningEnabled true
+            v2SigningEnabled true
         }
     }
     buildTypes {
         debug {
-            applicationIdSuffix '.preview'
+            signingConfig signingConfigs.release
         }
         release {
-            if (signingPath) signingConfig signingConfigs.privateRelease
+            signingConfig signingConfigs.release
+            minifyEnabled false
         }
     }
     buildFeatures {
