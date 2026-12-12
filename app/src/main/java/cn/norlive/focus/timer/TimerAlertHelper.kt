@@ -8,9 +8,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -23,7 +28,8 @@ import cn.norlive.focus.R
 import cn.norlive.focus.data.TimerSettings
 
 /**
- * Reliable Pomodoro completion notifications, sound, and hardware alarm-usage vibration.
+ * Reliable Pomodoro completion notifications, headphone-respecting sound (USAGE_MEDIA),
+ * and hardware alarm-usage vibration with separate Focus vs Break settings.
  */
 object TimerAlertHelper {
     const val CHANNEL_SESSION = "focus_session_ongoing"
@@ -32,8 +38,17 @@ object TimerAlertHelper {
     const val NOTIF_ID_SESSION = 75
     const val NOTIF_ID_FINISHED = 43
 
-    private val FINISH_VIBRATION_TIMINGS = longArrayOf(0L, 450L, 180L, 450L, 180L, 650L)
-    private val FINISH_VIBRATION_AMPLITUDES = intArrayOf(0, 255, 0, 255, 0, 255)
+    // Focus finished: 3 clear pulses
+    private val FOCUS_VIBRATION_TIMINGS = longArrayOf(0L, 450L, 180L, 450L, 180L, 650L)
+    private val FOCUS_VIBRATION_AMPLITUDES = intArrayOf(0, 255, 0, 255, 0, 255)
+
+    // Break finished: 2 crisp pulses so you can distinguish it by feel
+    private val BREAK_VIBRATION_TIMINGS = longArrayOf(0L, 300L, 160L, 380L)
+    private val BREAK_VIBRATION_AMPLITUDES = intArrayOf(0, 220, 0, 255)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var activePlayer: MediaPlayer? = null
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
@@ -48,7 +63,7 @@ object TimerAlertHelper {
             setSound(null, null)
         }
 
-        // Direct Vibrator drives vibration with USAGE_ALARM so notification channel vibration cannot cancel it.
+        // Direct Vibrator & MediaPlayer drive alerts so channel defaults never conflict or leak to speaker.
         val finishedChannel = NotificationChannel(
             CHANNEL_FINISHED,
             "番茄钟结束提醒",
@@ -121,14 +136,17 @@ object TimerAlertHelper {
             null
         }
 
+        val shouldVibrate = if (wasFocus) settings.finishedVibration else settings.breakFinishedVibration
+        val shouldPlaySound = if (wasFocus) settings.finishedSound else settings.breakFinishedSound
+
         try {
             if (settings.finishedNotification) {
                 postFinishedNotification(context, wasFocus)
             }
-            if (settings.finishedVibration) {
-                vibrateAlarmPattern(context)
+            if (shouldVibrate) {
+                vibratePattern(context, forFocus = wasFocus)
             }
-            if (settings.finishedSound) {
+            if (shouldPlaySound) {
                 playFinishedSound(context)
             }
         } finally {
@@ -140,18 +158,24 @@ object TimerAlertHelper {
         }
     }
 
-    fun testVibration(context: Context): Boolean = vibrateAlarmPattern(context)
+    fun testVibration(context: Context, forFocus: Boolean = true): Boolean =
+        vibratePattern(context, forFocus)
+
+    fun testSound(context: Context): Boolean = playFinishedSound(context)
 
     @Suppress("DEPRECATION")
-    fun vibrateAlarmPattern(context: Context): Boolean {
+    fun vibratePattern(context: Context, forFocus: Boolean): Boolean {
         val vibrator = resolveVibrator(context) ?: return false
         if (!vibrator.hasVibrator()) return false
 
+        val timings = if (forFocus) FOCUS_VIBRATION_TIMINGS else BREAK_VIBRATION_TIMINGS
+        val amplitudes = if (forFocus) FOCUS_VIBRATION_AMPLITUDES else BREAK_VIBRATION_AMPLITUDES
+
         return try {
             val effect = if (vibrator.hasAmplitudeControl()) {
-                VibrationEffect.createWaveform(FINISH_VIBRATION_TIMINGS, FINISH_VIBRATION_AMPLITUDES, -1)
+                VibrationEffect.createWaveform(timings, amplitudes, -1)
             } else {
-                VibrationEffect.createWaveform(FINISH_VIBRATION_TIMINGS, -1)
+                VibrationEffect.createWaveform(timings, -1)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -181,21 +205,84 @@ object TimerAlertHelper {
         }
     }
 
-    private fun playFinishedSound(context: Context) {
-        try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: return
-            val ringtone = RingtoneManager.getRingtone(context, uri) ?: return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ringtone.audioAttributes = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
+    /**
+     * Uses AudioAttributes.USAGE_MEDIA (instead of USAGE_ALARM) so audio routes EXCLUSIVELY
+     * to Bluetooth/wired headphones when connected — never leaking out of the phone speaker.
+     * Plays through the speaker normally when no headphones are connected.
+     */
+    fun playFinishedSound(context: Context): Boolean {
+        releaseActivePlayer()
+        val appCtx = context.applicationContext
+        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        if (uri != null) {
+            val player = MediaPlayer()
+            try {
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                player.setDataSource(appCtx, uri)
+                player.isLooping = false
+                player.setOnCompletionListener { mp ->
+                    if (activePlayer === mp) activePlayer = null
+                    safeRelease(mp)
+                }
+                player.setOnErrorListener { mp, _, _ ->
+                    if (activePlayer === mp) activePlayer = null
+                    safeRelease(mp)
+                    true
+                }
+                player.prepare()
+                activePlayer = player
+                player.start()
+                // Guard against long custom notification tones playing forever.
+                mainHandler.postDelayed({
+                    if (activePlayer === player) {
+                        activePlayer = null
+                        safeRelease(player)
+                    }
+                }, 3500L)
+                return true
+            } catch (_: Exception) {
+                safeRelease(player)
             }
-            ringtone.play()
+        }
+
+        // Fallback short chime on STREAM_MUSIC (also strictly respects headphone routing).
+        return try {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 420)
+            mainHandler.postDelayed({
+                try {
+                    tone.release()
+                } catch (_: RuntimeException) {
+                    // Ignore
+                }
+            }, 600L)
+            true
         } catch (_: RuntimeException) {
-            // Ignore ringtone errors on restricted devices
+            false
+        }
+    }
+
+    private fun releaseActivePlayer() {
+        val current = activePlayer
+        activePlayer = null
+        if (current != null) safeRelease(current)
+    }
+
+    private fun safeRelease(player: MediaPlayer) {
+        try {
+            if (player.isPlaying) player.stop()
+        } catch (_: IllegalStateException) {
+            // Ignore
+        }
+        try {
+            player.release()
+        } catch (_: RuntimeException) {
+            // Ignore
         }
     }
 
@@ -223,7 +310,7 @@ object TimerAlertHelper {
             .setContentIntent(tapIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(Notification.CATEGORY_ALARM)
+            .setCategory(Notification.CATEGORY_REMINDER)
             .build()
 
         try {

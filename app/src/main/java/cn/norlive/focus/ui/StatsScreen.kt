@@ -6,16 +6,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,43 +30,77 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import cn.norlive.focus.data.AppState
 import cn.norlive.focus.data.FocusStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
+
+private data class ChartBar(
+    val label: String,
+    val minutes: Float
+)
 
 @Composable
 fun StatsScreen(state: AppState) {
-    var periodDays by remember { mutableIntStateOf(7) } // 1 = today, 7 = week, 30 = month
+    var periodDays by remember { mutableIntStateOf(7) } // 1 = today (hourly), 7 = week, 30 = month
     val since = FocusStore.startOfDaysAgo(periodDays - 1)
     val filteredRecords = state.records.filter { it.endMillis >= since }
     val totalSeconds = filteredRecords.sumOf { it.durationSeconds }
 
     val dayKeyFmt = remember { SimpleDateFormat("yyyy-MM-dd", Locale.CHINA) }
+    val shortDateFmt = remember { SimpleDateFormat("MM-dd", Locale.CHINA) }
     val dateTimeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
 
-    val dailyBuckets = remember(filteredRecords, periodDays) {
-        val list = mutableListOf<Pair<String, Float>>()
-        val cal = Calendar.getInstance()
-        cal.set(Calendar.HOUR_OF_DAY, 0)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        cal.add(Calendar.DAY_OF_YEAR, -(periodDays - 1))
-        repeat(periodDays) {
-            val key = dayKeyFmt.format(cal.time)
-            val mins = filteredRecords
-                .filter { dayKeyFmt.format(Date(it.endMillis)) == key }
-                .sumOf { it.durationSeconds } / 60f
-            list.add(key to mins)
-            cal.add(Calendar.DAY_OF_YEAR, 1)
+    val bars = remember(filteredRecords, periodDays) {
+        if (periodDays == 1) {
+            // Today: 12 two-hour slots (00-02 .. 22-24) for a clean, readable hourly distribution.
+            val buckets = FloatArray(12)
+            val cal = Calendar.getInstance()
+            for (r in filteredRecords) {
+                cal.timeInMillis = r.endMillis
+                val slot = (cal.get(Calendar.HOUR_OF_DAY) / 2).coerceIn(0, 11)
+                buckets[slot] += r.durationSeconds / 60f
+            }
+            (0 until 12).map { slot ->
+                ChartBar(
+                    label = String.format(Locale.US, "%02d:00", slot * 2),
+                    minutes = buckets[slot]
+                )
+            }
+        } else {
+            val list = mutableListOf<ChartBar>()
+            val cal = Calendar.getInstance()
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            cal.add(Calendar.DAY_OF_YEAR, -(periodDays - 1))
+            repeat(periodDays) {
+                val key = dayKeyFmt.format(cal.time)
+                val shortLabel = shortDateFmt.format(cal.time)
+                val mins = filteredRecords
+                    .filter { dayKeyFmt.format(Date(it.endMillis)) == key }
+                    .sumOf { it.durationSeconds } / 60f
+                list.add(ChartBar(label = shortLabel, minutes = mins))
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+            }
+            list
         }
-        list
     }
-    val maxMins = (dailyBuckets.maxOfOrNull { it.second } ?: 1f).coerceAtLeast(1f)
+
+    val rawMax = bars.maxOfOrNull { it.minutes } ?: 0f
+    val maxScale = rawMax.coerceAtLeast(1f)
+    val chartTitle = when (periodDays) {
+        1 -> "今日时段分布（分钟）"
+        7 -> "近 7 天专注趋势（分钟）"
+        else -> "近 30 天专注趋势（分钟）"
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -110,38 +147,148 @@ fun StatsScreen(state: AppState) {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("专注趋势（分钟）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(12.dp))
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(chartTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (rawMax > 0f) {
+                            Text(
+                                text = "峰值 ${rawMax.roundToInt()} 分钟",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    val barMaxWidth = when (periodDays) {
+                        1 -> 16.dp
+                        7 -> 24.dp
+                        else -> 7.dp
+                    }
+                    val barGap = when (periodDays) {
+                        1 -> 6.dp
+                        7 -> 8.dp
+                        else -> 3.dp
+                    }
+                    val showBarValues = periodDays <= 7
+
+                    // Dedicated bar canvas — all bars sit on the exact same bottom baseline.
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(110.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (periodDays > 10) 2.dp else 8.dp),
-                        verticalAlignment = Alignment.Bottom
+                            .height(124.dp)
                     ) {
-                        dailyBuckets.forEachIndexed { idx, (key, mins) ->
-                            val frac = (mins / maxMins).coerceIn(0f, 1f)
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Bottom
-                            ) {
-                                Box(
+                        // Subtle top & middle reference lines
+                        HorizontalDivider(
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.align(Alignment.Center),
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(barGap),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            bars.forEach { bar ->
+                                val frac = if (rawMax > 0f) (bar.minutes / maxScale).coerceIn(0f, 1f) else 0f
+                                val maxBarHeightDp = if (showBarValues) 94f else 112f
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height((frac * 84f).coerceAtLeast(if (mins > 0f) 4f else 2f).dp)
-                                        .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                                        .background(
-                                            if (mins > 0f) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Bottom
+                                ) {
+                                    if (showBarValues && bar.minutes > 0f) {
+                                        Text(
+                                            text = "${bar.minutes.roundToInt()}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
-                                )
-                                if (periodDays <= 7 || idx % 7 == 0) {
+                                        Spacer(Modifier.height(2.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .widthIn(max = barMaxWidth)
+                                            .height(
+                                                if (bar.minutes > 0f) {
+                                                    (frac * maxBarHeightDp).coerceAtLeast(6f).dp
+                                                } else {
+                                                    3.dp
+                                                }
+                                            )
+                                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                            .background(
+                                                if (bar.minutes > 0f) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceVariant
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    Spacer(Modifier.height(6.dp))
+
+                    // Dedicated X-axis label row — never squeezes labels inside narrow bars or shifts bar heights!
+                    when (periodDays) {
+                        1 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                listOf("00:00", "06:00", "12:00", "18:00", "24:00").forEach { tick ->
                                     Text(
-                                        text = key.takeLast(if (periodDays <= 7) 5 else 2),
+                                        text = tick,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        7 -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(barGap)
+                            ) {
+                                bars.forEach { bar ->
+                                    Text(
+                                        text = bar.label,
+                                        modifier = Modifier.weight(1f),
+                                        textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val tickIndices = listOf(0, 7, 14, 21, bars.lastIndex).distinct()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                tickIndices.forEach { idx ->
+                                    Text(
+                                        text = bars[idx].label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }

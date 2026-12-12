@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -44,9 +45,13 @@ fun SettingsScreen(
     exactAlarmAllowed: Boolean,
     onUpdateSettings: ((TimerSettings) -> TimerSettings) -> Unit,
     onTestVibration: () -> Unit,
+    onTestSound: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
-    onExportFocusCsv: () -> Unit
+    onExportFocusCsv: () -> Unit,
+    onImportFocusCsv: () -> Unit,
+    onExportBackupJson: () -> Unit,
+    onImportBackupJson: () -> Unit
 ) {
     val s = state.settings
     val locked = state.timer.isStarted
@@ -61,7 +66,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text(
-                "自定义番茄节奏、震动提醒与数据导出",
+                "自定义番茄节奏、提醒音效与数据备份",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -113,27 +118,66 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("结束震动与提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("震动与提示音提醒", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     SwitchRow("计时中显示常驻通知", s.countdownNotification) { v ->
                         onUpdateSettings { it.copy(countdownNotification = v) }
                     }
                     SwitchRow("结束时发送通知", s.finishedNotification) { v ->
                         onUpdateSettings { it.copy(finishedNotification = v) }
                     }
-                    SwitchRow("结束时闹钟级震动（锁屏生效）", s.finishedVibration) { v ->
+
+                    HorizontalDivider()
+                    Text(
+                        "专注结束提醒",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    SwitchRow("专注结束时震动（3 段强震）", s.finishedVibration) { v ->
                         onUpdateSettings { it.copy(finishedVibration = v) }
                     }
-                    SwitchRow("结束时播放提示音", s.finishedSound) { v ->
+                    SwitchRow("专注结束时播放提示音", s.finishedSound) { v ->
                         onUpdateSettings { it.copy(finishedSound = v) }
                     }
 
-                    FilledTonalButton(
-                        onClick = onTestVibration,
-                        modifier = Modifier.fillMaxWidth()
+                    HorizontalDivider()
+                    Text(
+                        "休息结束提醒（短休息 / 长休息）",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    SwitchRow("休息结束时震动（2 段轻震）", s.breakFinishedVibration) { v ->
+                        onUpdateSettings { it.copy(breakFinishedVibration = v) }
+                    }
+                    SwitchRow("休息结束时播放提示音", s.breakFinishedSound) { v ->
+                        onUpdateSettings { it.copy(breakFinishedSound = v) }
+                    }
+
+                    Text(
+                        "提示音走媒体通道：佩戴有线/蓝牙耳机时仅在耳机播放，不再外放。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Vibration, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("立即测试结束震动")
+                        FilledTonalButton(
+                            onClick = onTestVibration,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Vibration, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("测试震动")
+                        }
+                        FilledTonalButton(
+                            onClick = onTestSound,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("测试提示音")
+                        }
                     }
 
                     Row(
@@ -179,24 +223,46 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("数据导出（CSV）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("数据导入与导出", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "当前共 ${state.records.size} 条专注记录，支持导出为 CSV 表格文件",
+                        "当前共 ${state.tasks.size} 项任务 · ${state.records.size} 条专注记录，导入时会自动去重合并",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Button(
-                        onClick = onExportFocusCsv,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = state.records.isNotEmpty()
-                    ) { Text("导出专注统计 CSV") }
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onExportFocusCsv,
+                            modifier = Modifier.weight(1f),
+                            enabled = state.records.isNotEmpty()
+                        ) { Text("导出统计 CSV") }
+                        OutlinedButton(
+                            onClick = onImportFocusCsv,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("导入统计 CSV") }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onExportBackupJson,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("导出完整备份") }
+                        OutlinedButton(
+                            onClick = onImportBackupJson,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("导入完整备份") }
+                    }
                 }
             }
         }
 
         item {
             Text(
-                text = "Focus 专注 · 2.1.0",
+                text = "Focus 专注 · 2.2.0",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),

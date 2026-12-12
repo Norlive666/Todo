@@ -23,7 +23,8 @@ class MainActivity : ComponentActivity() {
 
     private var statusRefreshToken by mutableIntStateOf(0)
     private var openTimerToken by mutableIntStateOf(0)
-    private var pendingCsvContent: String? = null
+    private var pendingExportContent: String? = null
+    private var pendingExportLabel: String = "数据"
 
     private val notificationPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -34,14 +35,67 @@ class MainActivity : ComponentActivity() {
     private val createCsvLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
-        val content = pendingCsvContent
-        pendingCsvContent = null
-        if (uri == null || content == null) return@registerForActivityResult
+        writePendingExport(uri)
+    }
+
+    private val createJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        writePendingExport(uri)
+    }
+
+    private val openCsvLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { input ->
+                String(input.readBytes(), StandardCharsets.UTF_8)
+            } ?: throw IllegalStateException("无法读取文件")
+            val result = FocusStore.importFocusCsv(this, text)
+            val msg = when {
+                result.importedRecords > 0 && result.skippedDuplicates > 0 ->
+                    "成功导入 ${result.importedRecords} 条记录（跳过 ${result.skippedDuplicates} 条重复）"
+                result.importedRecords > 0 ->
+                    "成功导入 ${result.importedRecords} 条专注记录"
+                result.skippedDuplicates > 0 ->
+                    "文件中 ${result.skippedDuplicates} 条记录均已存在，未重复导入"
+                else ->
+                    "未识别到有效记录，请选择 Focus 导出的 CSV 文件"
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "CSV 导入失败，请检查文件格式", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val openBackupJsonLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { input ->
+                String(input.readBytes(), StandardCharsets.UTF_8)
+            } ?: throw IllegalStateException("无法读取文件")
+            val result = FocusStore.importBackupJson(this, text)
+            val msg = "备份已恢复：新增 ${result.importedTasks} 项任务、${result.importedRecords} 条记录" +
+                if (result.skippedDuplicates > 0) "（跳过 ${result.skippedDuplicates} 条重复）" else ""
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        } catch (_: Exception) {
+            Toast.makeText(this, "备份导入失败，请选择有效的 Focus JSON 备份文件", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun writePendingExport(uri: android.net.Uri?) {
+        val content = pendingExportContent
+        val label = pendingExportLabel
+        pendingExportContent = null
+        if (uri == null || content == null) return
         try {
             contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(content.toByteArray(StandardCharsets.UTF_8))
             } ?: throw IllegalStateException("Cannot open destination")
-            Toast.makeText(this, "统计数据已导出", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "${label}已导出", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(this, "导出失败，请重试", Toast.LENGTH_LONG).show()
         }
@@ -67,12 +121,37 @@ class MainActivity : ComponentActivity() {
                 statusRefreshToken = statusRefreshToken,
                 openTimerToken = openTimerToken,
                 onExportCsv = { filename, content ->
-                    pendingCsvContent = content
+                    pendingExportContent = content
+                    pendingExportLabel = "统计 CSV "
                     try {
                         createCsvLauncher.launch(filename)
                     } catch (_: Exception) {
-                        pendingCsvContent = null
+                        pendingExportContent = null
                         Toast.makeText(this, "找不到文件保存工具", Toast.LENGTH_LONG).show()
+                    }
+                },
+                onImportCsv = {
+                    try {
+                        openCsvLauncher.launch(arrayOf("*/*"))
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "找不到文件选择器", Toast.LENGTH_LONG).show()
+                    }
+                },
+                onExportBackupJson = { filename, content ->
+                    pendingExportContent = content
+                    pendingExportLabel = "完整备份"
+                    try {
+                        createJsonLauncher.launch(filename)
+                    } catch (_: Exception) {
+                        pendingExportContent = null
+                        Toast.makeText(this, "找不到文件保存工具", Toast.LENGTH_LONG).show()
+                    }
+                },
+                onImportBackupJson = {
+                    try {
+                        openBackupJsonLauncher.launch(arrayOf("*/*"))
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "找不到文件选择器", Toast.LENGTH_LONG).show()
                     }
                 },
                 onThemeChanged = { dark -> applySystemBarColors(dark) }

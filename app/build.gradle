@@ -12,8 +12,23 @@ android {
         applicationId 'cn.norlive.focus'
         minSdk 26
         targetSdk 34
-        versionCode 13
-        versionName '2.1.0'
+        versionCode 14
+        versionName '2.2.0'
+    }
+
+    signingConfigs {
+        debug {
+            storeFile file('focus-debug.keystore')
+            storePassword 'focusdebug'
+            keyAlias 'focusdebug'
+            keyPassword 'focusdebug'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
     }
 
     buildFeatures {

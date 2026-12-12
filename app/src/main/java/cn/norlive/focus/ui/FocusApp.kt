@@ -39,6 +39,9 @@ fun FocusApp(
     statusRefreshToken: Int,
     openTimerToken: Int,
     onExportCsv: (filename: String, content: String) -> Unit,
+    onImportCsv: () -> Unit,
+    onExportBackupJson: (filename: String, content: String) -> Unit,
+    onImportBackupJson: () -> Unit,
     onThemeChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -134,10 +137,18 @@ fun FocusApp(
                         exactAlarmAllowed = exactAlarmAllowed,
                         onUpdateSettings = { FocusStore.updateSettings(context, it) },
                         onTestVibration = {
-                            val ok = TimerAlertHelper.testVibration(context)
+                            val ok = TimerAlertHelper.testVibration(context, forFocus = true)
                             Toast.makeText(
                                 context,
                                 if (ok) "已触发结束震动波形" else "当前设备不支持震动或系统已禁用震动",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        onTestSound = {
+                            val ok = TimerAlertHelper.testSound(context)
+                            Toast.makeText(
+                                context,
+                                if (ok) "已播放提示音（戴耳机仅耳机出声）" else "无法播放提示音，请检查媒体音量",
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -146,7 +157,13 @@ fun FocusApp(
                         onExportFocusCsv = {
                             val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
                             onExportCsv("Focus-统计-$today.csv", FocusStore.buildFocusCsv(state.records))
-                        }
+                        },
+                        onImportFocusCsv = onImportCsv,
+                        onExportBackupJson = {
+                            val today = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+                            onExportBackupJson("Focus-备份-$today.json", FocusStore.exportBackupJson())
+                        },
+                        onImportBackupJson = onImportBackupJson
                     )
                 }
             }

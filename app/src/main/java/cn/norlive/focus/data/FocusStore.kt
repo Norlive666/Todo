@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -18,12 +19,13 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Single native source of truth for Focus (Pomodoro timer, tasks, statistics, and settings).
+ * Single native source of truth for Focus (Pomodoro timer, tasks, statistics, settings,
+ * CSV export/import, and full JSON backup/restore).
  */
 object FocusStore {
     private const val PREF_NAME = "focus_v2_store"
     private const val KEY_STATE = "app_state_json"
-    private const val MAX_FOCUS_RECORDS = 1000
+    private const val MAX_FOCUS_RECORDS = 2000
 
     private val lock = Any()
     @Volatile
@@ -303,6 +305,135 @@ object FocusStore {
         return sb.toString()
     }
 
+    /** Pure CSV parser supporting Focus exported CSV files (BOM, RFC-4180 quotes, formula unescaping). */
+    fun parseFocusCsv(csvContent: String): List<FocusRecord> {
+        val cleaned = csvContent.removePrefix("\uFEFF")
+        val lines = splitCsvRecords(cleaned)
+        if (lines.isEmpty()) return emptyList()
+
+        val formats = listOf(
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA),
+            SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.CHINA),
+            SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+        )
+        val parsed = mutableListOf<FocusRecord>()
+        for ((index, cols) in lines.withIndex()) {
+            if (cols.size < 4) continue
+            val rawName = csvUnescape(cols[0]).trim()
+            if (index == 0 && (rawName == "任务名称" || rawName.equals("taskName", ignoreCase = true))) {
+                continue
+            }
+            val startMs = parseDateTime(csvUnescape(cols[1]).trim(), formats) ?: continue
+            val endMs = parseDateTime(csvUnescape(cols[2]).trim(), formats) ?: continue
+            val secs = csvUnescape(cols[3]).trim().toIntOrNull()
+                ?: ((endMs - startMs) / 1000L).toInt().coerceAtLeast(1)
+            if (secs <= 0 || endMs <= 0L) continue
+            parsed.add(
+                FocusRecord(
+                    taskId = null,
+                    taskName = rawName.ifBlank { "自由专注" },
+                    startMillis = startMs,
+                    endMillis = endMs,
+                    durationSeconds = secs
+                )
+            )
+        }
+        return parsed
+    }
+
+    fun importFocusCsv(context: Context, csvContent: String): ImportResult {
+        init(context)
+        val incoming = parseFocusCsv(csvContent)
+        if (incoming.isEmpty()) return ImportResult(0, 0)
+
+        var imported = 0
+        var skipped = 0
+        synchronized(lock) {
+            val prev = _state.value
+            val existingKeys = prev.records.map { recordDedupKey(it) }.toHashSet()
+            val taskIdByName = prev.tasks.associateBy({ it.name }, { it.id })
+            val merged = prev.records.toMutableList()
+            for (rec in incoming) {
+                val linked = if (rec.taskId == null && rec.taskName != "自由专注") {
+                    rec.copy(taskId = taskIdByName[rec.taskName])
+                } else {
+                    rec
+                }
+                val key = recordDedupKey(linked)
+                if (existingKeys.add(key)) {
+                    merged.add(linked)
+                    imported++
+                } else {
+                    skipped++
+                }
+            }
+            if (imported > 0) {
+                val sorted = merged.sortedBy { it.endMillis }.takeLast(MAX_FOCUS_RECORDS)
+                commitState(prev.copy(records = sorted))
+            }
+        }
+        return ImportResult(importedRecords = imported, skippedDuplicates = skipped)
+    }
+
+    fun exportBackupJson(): String = serializeState(_state.value).toString(2)
+
+    fun importBackupJson(context: Context, jsonContent: String): ImportResult {
+        init(context)
+        val parsed = deserializeState(jsonContent) ?: throw IllegalArgumentException("备份文件格式无效")
+        var importedRecords = 0
+        var skippedRecords = 0
+        var importedTasks = 0
+
+        synchronized(lock) {
+            val prev = _state.value
+            val mergedTasks = prev.tasks.toMutableList()
+            val existingTaskIds = mergedTasks.map { it.id }.toHashSet()
+            val existingTaskNames = mergedTasks.map { it.name }.toHashSet()
+            for (t in parsed.tasks) {
+                if (t.id !in existingTaskIds && t.name !in existingTaskNames) {
+                    mergedTasks.add(t)
+                    existingTaskIds.add(t.id)
+                    existingTaskNames.add(t.name)
+                    importedTasks++
+                }
+            }
+
+            val existingKeys = prev.records.map { recordDedupKey(it) }.toHashSet()
+            val mergedRecords = prev.records.toMutableList()
+            for (r in parsed.records) {
+                val key = recordDedupKey(r)
+                if (existingKeys.add(key)) {
+                    mergedRecords.add(r)
+                    importedRecords++
+                } else {
+                    skippedRecords++
+                }
+            }
+
+            val nextSettings = parsed.settings
+            val nextTimer = if (prev.timer.isStarted) {
+                prev.timer
+            } else {
+                val dur = nextSettings.durationSeconds(prev.timer.mode)
+                prev.timer.copy(remainingSeconds = dur, totalSeconds = dur)
+            }
+            commitState(
+                prev.copy(
+                    settings = nextSettings,
+                    timer = nextTimer,
+                    cycleCount = maxOf(prev.cycleCount, parsed.cycleCount),
+                    tasks = mergedTasks,
+                    records = mergedRecords.sortedBy { it.endMillis }.takeLast(MAX_FOCUS_RECORDS)
+                )
+            )
+        }
+        return ImportResult(
+            importedRecords = importedRecords,
+            skippedDuplicates = skippedRecords,
+            importedTasks = importedTasks
+        )
+    }
+
     fun startOfDaysAgo(daysBack: Int): Long {
         val cal = Calendar.getInstance()
         cal.set(Calendar.HOUR_OF_DAY, 0)
@@ -311,6 +442,73 @@ object FocusStore {
         cal.set(Calendar.MILLISECOND, 0)
         if (daysBack > 0) cal.add(Calendar.DAY_OF_YEAR, -daysBack)
         return cal.timeInMillis
+    }
+
+    private fun recordDedupKey(r: FocusRecord): String {
+        // Round to whole seconds so CSV (1s precision) matches native millisecond records seamlessly.
+        val startSec = r.startMillis / 1000L
+        val endSec = r.endMillis / 1000L
+        return "${r.taskName}|$startSec|$endSec|${r.durationSeconds}"
+    }
+
+    private fun parseDateTime(value: String, formats: List<SimpleDateFormat>): Long? {
+        if (value.isEmpty()) return null
+        for (fmt in formats) {
+            try {
+                val parsed = fmt.parse(value)
+                if (parsed != null) return parsed.time
+            } catch (_: ParseException) {
+                // Try next format
+            }
+        }
+        return null
+    }
+
+    private fun splitCsvRecords(text: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        var row = mutableListOf<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < text.length) {
+            val ch = text[i]
+            if (inQuotes) {
+                if (ch == '"') {
+                    if (i + 1 < text.length && text[i + 1] == '"') {
+                        field.append('"')
+                        i++
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    field.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> inQuotes = true
+                    ',' -> {
+                        row.add(field.toString())
+                        field.clear()
+                    }
+                    '\r' -> {
+                        // Skip CR, handle on LF
+                    }
+                    '\n' -> {
+                        row.add(field.toString())
+                        field.clear()
+                        if (row.any { it.isNotBlank() }) rows.add(row)
+                        row = mutableListOf()
+                    }
+                    else -> field.append(ch)
+                }
+            }
+            i++
+        }
+        if (field.isNotEmpty() || row.isNotEmpty()) {
+            row.add(field.toString())
+            if (row.any { it.isNotBlank() }) rows.add(row)
+        }
+        return rows
     }
 
     private fun csvEscape(raw: String): String {
@@ -322,67 +520,84 @@ object FocusStore {
         return "\"" + guarded.replace("\"", "\"\"") + "\""
     }
 
+    private fun csvUnescape(value: String): String {
+        return if (value.length >= 2 && value[0] == '\'' && value[1] in charArrayOf('=', '+', '-', '@', '\t', '\r', '\n')) {
+            value.substring(1)
+        } else {
+            value
+        }
+    }
+
     private fun commitState(next: AppState) {
         _state.value = next
         saveStateToPrefs(next)
     }
 
     private fun saveStateToPrefs(state: AppState) {
-        val root = JSONObject().apply {
-            put("settings", JSONObject().apply {
-                put("focusMinutes", state.settings.focusMinutes)
-                put("shortBreakMinutes", state.settings.shortBreakMinutes)
-                put("longBreakMinutes", state.settings.longBreakMinutes)
-                put("roundsBeforeLongBreak", state.settings.roundsBeforeLongBreak)
-                put("autoAdvance", state.settings.autoAdvance)
-                put("darkTheme", state.settings.darkTheme)
-                put("countdownNotification", state.settings.countdownNotification)
-                put("finishedNotification", state.settings.finishedNotification)
-                put("finishedVibration", state.settings.finishedVibration)
-                put("finishedSound", state.settings.finishedSound)
-            })
-            put("timer", JSONObject().apply {
-                put("mode", state.timer.mode.id)
-                put("remainingSeconds", state.timer.remainingSeconds)
-                put("totalSeconds", state.timer.totalSeconds)
-                put("endTimeMillis", state.timer.endTimeMillis)
-                put("startedAtMillis", state.timer.startedAtMillis)
-                put("activeTaskId", state.timer.activeTaskId ?: JSONObject.NULL)
-                put("activeTaskName", state.timer.activeTaskName)
-            })
-            put("cycleCount", state.cycleCount)
-            put("selectedTaskId", state.selectedTaskId ?: JSONObject.NULL)
-            put("tasks", JSONArray().apply {
-                state.tasks.forEach { t ->
-                    put(JSONObject().apply {
-                        put("id", t.id)
-                        put("name", t.name)
-                        put("estimatedPomodoros", t.estimatedPomodoros)
-                        put("done", t.done)
-                    })
-                }
-            })
-            put("records", JSONArray().apply {
-                state.records.forEach { r ->
-                    put(JSONObject().apply {
-                        put("taskId", r.taskId ?: JSONObject.NULL)
-                        put("taskName", r.taskName)
-                        put("startMillis", r.startMillis)
-                        put("endMillis", r.endMillis)
-                        put("durationSeconds", r.durationSeconds)
-                    })
-                }
-            })
-        }
-        prefs.edit().putString(KEY_STATE, root.toString()).apply()
+        prefs.edit().putString(KEY_STATE, serializeState(state).toString()).apply()
+    }
+
+    private fun serializeState(state: AppState): JSONObject = JSONObject().apply {
+        put("settings", JSONObject().apply {
+            put("focusMinutes", state.settings.focusMinutes)
+            put("shortBreakMinutes", state.settings.shortBreakMinutes)
+            put("longBreakMinutes", state.settings.longBreakMinutes)
+            put("roundsBeforeLongBreak", state.settings.roundsBeforeLongBreak)
+            put("autoAdvance", state.settings.autoAdvance)
+            put("darkTheme", state.settings.darkTheme)
+            put("countdownNotification", state.settings.countdownNotification)
+            put("finishedNotification", state.settings.finishedNotification)
+            put("finishedVibration", state.settings.finishedVibration)
+            put("finishedSound", state.settings.finishedSound)
+            put("breakFinishedVibration", state.settings.breakFinishedVibration)
+            put("breakFinishedSound", state.settings.breakFinishedSound)
+        })
+        put("timer", JSONObject().apply {
+            put("mode", state.timer.mode.id)
+            put("remainingSeconds", state.timer.remainingSeconds)
+            put("totalSeconds", state.timer.totalSeconds)
+            put("endTimeMillis", state.timer.endTimeMillis)
+            put("startedAtMillis", state.timer.startedAtMillis)
+            put("activeTaskId", state.timer.activeTaskId ?: JSONObject.NULL)
+            put("activeTaskName", state.timer.activeTaskName)
+        })
+        put("cycleCount", state.cycleCount)
+        put("selectedTaskId", state.selectedTaskId ?: JSONObject.NULL)
+        put("tasks", JSONArray().apply {
+            state.tasks.forEach { t ->
+                put(JSONObject().apply {
+                    put("id", t.id)
+                    put("name", t.name)
+                    put("estimatedPomodoros", t.estimatedPomodoros)
+                    put("done", t.done)
+                })
+            }
+        })
+        put("records", JSONArray().apply {
+            state.records.forEach { r ->
+                put(JSONObject().apply {
+                    put("taskId", r.taskId ?: JSONObject.NULL)
+                    put("taskName", r.taskName)
+                    put("startMillis", r.startMillis)
+                    put("endMillis", r.endMillis)
+                    put("durationSeconds", r.durationSeconds)
+                })
+            }
+        })
     }
 
     private fun loadFromPrefs(): AppState {
         val raw = prefs.getString(KEY_STATE, null) ?: return AppState()
+        return deserializeState(raw) ?: AppState()
+    }
+
+    private fun deserializeState(raw: String): AppState? {
         return try {
             val root = JSONObject(raw)
             val sObj = root.optJSONObject("settings")
             val settings = if (sObj != null) {
+                val focusVib = sObj.optBoolean("finishedVibration", true)
+                val focusSnd = sObj.optBoolean("finishedSound", false)
                 TimerSettings(
                     focusMinutes = sObj.optInt("focusMinutes", 25).coerceIn(1, 180),
                     shortBreakMinutes = sObj.optInt("shortBreakMinutes", 5).coerceIn(1, 60),
@@ -392,8 +607,10 @@ object FocusStore {
                     darkTheme = sObj.optBoolean("darkTheme", false),
                     countdownNotification = sObj.optBoolean("countdownNotification", true),
                     finishedNotification = sObj.optBoolean("finishedNotification", true),
-                    finishedVibration = sObj.optBoolean("finishedVibration", true),
-                    finishedSound = sObj.optBoolean("finishedSound", false)
+                    finishedVibration = focusVib,
+                    finishedSound = focusSnd,
+                    breakFinishedVibration = sObj.optBoolean("breakFinishedVibration", focusVib),
+                    breakFinishedSound = sObj.optBoolean("breakFinishedSound", focusSnd)
                 )
             } else {
                 TimerSettings()
@@ -424,10 +641,13 @@ object FocusStore {
             if (tasksArr != null) {
                 for (i in 0 until tasksArr.length()) {
                     val o = tasksArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val name = o.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
                     tasks.add(
                         FocusTask(
-                            id = o.optString("id"),
-                            name = o.optString("name"),
+                            id = id,
+                            name = name,
                             estimatedPomodoros = o.optInt("estimatedPomodoros", 1).coerceIn(1, 99),
                             done = o.optBoolean("done", false)
                         )
@@ -440,13 +660,16 @@ object FocusStore {
             if (recArr != null) {
                 for (i in 0 until recArr.length()) {
                     val o = recArr.optJSONObject(i) ?: continue
+                    val endMs = o.optLong("endMillis", 0L)
+                    val dur = o.optInt("durationSeconds", 0)
+                    if (endMs <= 0L || dur <= 0) continue
                     records.add(
                         FocusRecord(
                             taskId = o.optString("taskId", "").ifEmpty { null },
                             taskName = o.optString("taskName", "自由专注"),
-                            startMillis = o.optLong("startMillis", 0L),
-                            endMillis = o.optLong("endMillis", 0L),
-                            durationSeconds = o.optInt("durationSeconds", 0)
+                            startMillis = o.optLong("startMillis", endMs - dur * 1000L),
+                            endMillis = endMs,
+                            durationSeconds = dur
                         )
                     )
                 }
@@ -461,7 +684,7 @@ object FocusStore {
                 records = records
             )
         } catch (_: JSONException) {
-            AppState()
+            null
         }
     }
 }

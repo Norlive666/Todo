@@ -7,6 +7,7 @@ import cn.norlive.focus.data.TimerSettings
 import cn.norlive.focus.data.TimerSnapshot
 import cn.norlive.focus.timer.FocusSessionService
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +18,20 @@ class TimerModelsTest {
         assertEquals(60, settings.durationSeconds(TimerMode.FOCUS))
         assertEquals(60 * 60, settings.durationSeconds(TimerMode.SHORT_BREAK))
         assertEquals(120 * 60, settings.durationSeconds(TimerMode.LONG_BREAK))
+    }
+
+    @Test
+    fun independentFocusAndBreakAlertSettings() {
+        val s = TimerSettings(
+            finishedVibration = true,
+            finishedSound = false,
+            breakFinishedVibration = false,
+            breakFinishedSound = true
+        )
+        assertTrue(s.finishedVibration)
+        assertFalse(s.finishedSound)
+        assertFalse(s.breakFinishedVibration)
+        assertTrue(s.breakFinishedSound)
     }
 
     @Test
@@ -42,19 +57,33 @@ class TimerModelsTest {
     }
 
     @Test
-    fun buildFocusCsvEscapesFormulaInjection() {
-        val csv = FocusStore.buildFocusCsv(
-            listOf(
-                FocusRecord(
-                    taskId = "1",
-                    taskName = "=SUM(A1)",
-                    startMillis = 1_700_000_000_000L,
-                    endMillis = 1_700_001_500_000L,
-                    durationSeconds = 1500
-                )
+    fun csvExportAndImportRoundTripHandlesQuotesAndFormulaGuard() {
+        val original = listOf(
+            FocusRecord(
+                taskId = "1",
+                taskName = "=SUM(A1)",
+                startMillis = 1_700_000_000_000L,
+                endMillis = 1_700_001_500_000L,
+                durationSeconds = 1500
+            ),
+            FocusRecord(
+                taskId = "2",
+                taskName = "概率论, \"第一章\"",
+                startMillis = 1_700_002_000_000L,
+                endMillis = 1_700_003_500_000L,
+                durationSeconds = 1500
             )
         )
+        val csv = FocusStore.buildFocusCsv(original)
         assertTrue(csv.contains("\"'=SUM(A1)\""))
         assertTrue(csv.contains("1500,25.00"))
+
+        val imported = FocusStore.parseFocusCsv(csv)
+        assertEquals(2, imported.size)
+        assertEquals("=SUM(A1)", imported[0].taskName)
+        assertEquals(1500, imported[0].durationSeconds)
+        assertEquals("概率论, \"第一章\"", imported[1].taskName)
+        assertEquals(original[0].startMillis / 1000L, imported[0].startMillis / 1000L)
+        assertEquals(original[1].endMillis / 1000L, imported[1].endMillis / 1000L)
     }
 }
