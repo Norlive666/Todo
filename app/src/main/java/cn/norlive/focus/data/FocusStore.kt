@@ -231,6 +231,25 @@ object FocusStore {
         FocusSessionService.sync(context)
     }
 
+    // Called on the serial command queue by TimerAlarmReceiver.
+    internal fun extendTimer(context: Context) {
+        val end = synchronized(lock) {
+            val prev = _state.value
+            val next = prev.timer.extendedAt(System.currentTimeMillis()) ?: return
+            commitState(prev.copy(timer = next))
+            next.endTimeMillis
+        }
+        try {
+            TimerAlarmReceiver.scheduleAlarm(context, end)
+        } finally {
+            FocusSessionService.sync(context)
+        }
+    }
+
+    internal fun skipBreak(context: Context) {
+        finishPhase(context, _state.value.timer.endTimeMillis, skipRest = true)
+    }
+
     fun finishStopwatch(context: Context) {
         init(context)
         synchronized(lock) {
@@ -262,7 +281,10 @@ object FocusStore {
      * Atomically completes the timer if still running and due.
      * Safe to invoke from both FocusSessionService and TimerAlarmReceiver.
      */
-    fun completeTimerIfDue(context: Context, expectedEndMillis: Long = -1L): Boolean {
+    fun completeTimerIfDue(context: Context, expectedEndMillis: Long = -1L): Boolean =
+        finishPhase(context, expectedEndMillis, skipRest = false)
+
+    private fun finishPhase(context: Context, expectedEndMillis: Long, skipRest: Boolean): Boolean {
         init(context)
         val completedMode: TimerMode
         val alertSettings: TimerSettings
@@ -272,7 +294,9 @@ object FocusStore {
             val prev = _state.value
             val timer = prev.timer
             val now = System.currentTimeMillis()
-            if (!timer.due(now, expectedEndMillis)) return false
+            if (skipRest) {
+                if (!timer.isRunning || timer.mode.isWork || timer.endTimeMillis != expectedEndMillis) return false
+            } else if (!timer.due(now, expectedEndMillis)) return false
 
             completedMode = timer.mode
             alertSettings = prev.settings
@@ -336,7 +360,7 @@ object FocusStore {
 
         // State is already durable. Update or remove the ongoing notification even
         // when an alarm provider or an individual reminder fails.
-        main.post {
+        if (!skipRest) main.post {
             runCatching {
                 TimerAlertHelper.notifyTimerFinished(context, completedMode == TimerMode.FOCUS, alertSettings)
             }.onFailure { android.util.Log.e("FocusStore", "Alert failed", it) }

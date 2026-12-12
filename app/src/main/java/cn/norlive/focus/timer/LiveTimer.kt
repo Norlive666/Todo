@@ -2,16 +2,13 @@ package cn.norlive.focus.timer
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
-import cn.norlive.focus.R
 import cn.norlive.focus.data.AppState
 import org.json.JSONObject
 
@@ -37,9 +34,9 @@ internal object LiveTimer {
     // the optional data. OS1/2 must not be sent an OS3-only template.
     fun tryIsland(ctx: Context) = miDevice && protocol(ctx) !in 1..2
 
-    fun attach(ctx: Context, note: Notification, state: AppState, now: Long,
+    fun attach(note: Notification, state: AppState, now: Long,
                interactive: Boolean, xiaomi: Boolean, label: String, detail: String,
-               offText: String, pause: PendingIntent) {
+               offText: String, icons: TimerIcon, actions: Map<String, Notification.Action>) {
         if (!IslandContent.enabled(state,now)) return
         val t=state.timer
         if (androidLive) {
@@ -51,12 +48,13 @@ internal object LiveTimer {
         try {
             val payload=JSONObject(IslandContent.payload(t,now,interactive,label,detail,offText)).toString()
             if (payload.toByteArray(Charsets.UTF_8).size > 3072) return
-            val image=Icon.createWithResource(ctx,R.drawable.ic_focus_island)
-            val action=Notification.Action.Builder(Icon.createWithResource(ctx,R.drawable.ic_island_pause),
-                "暂停",pause).build()
+            val image=icons.icon(t, now, color = true)
+            val controls=Bundle().apply {
+                for ((key, action) in actions) putParcelable(key, action)
+            }
             val extension=Bundle().apply {
                 putBundle("miui.focus.pics",Bundle().apply { putParcelable(IslandContent.PIC,image) })
-                putBundle("miui.focus.actions",Bundle().apply { putParcelable(IslandContent.PAUSE,action) })
+                putBundle("miui.focus.actions",controls)
                 putString(MI_PARAM,payload)
             }
             note.extras.putAll(extension)

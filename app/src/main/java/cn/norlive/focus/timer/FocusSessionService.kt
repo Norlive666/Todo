@@ -14,7 +14,10 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.text.format.DateFormat
 import android.util.Log
-import androidx.core.app.NotificationCompat
+import android.graphics.Color
+import android.graphics.drawable.Icon
+import android.net.Uri
+import cn.norlive.focus.data.notificationKey
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import cn.norlive.focus.MainActivity
@@ -49,6 +52,7 @@ class FocusSessionService : Service() {
     private var observer: Job? = null
     private var latestStart = 0
     private val power by lazy { getSystemService(POWER_SERVICE) as PowerManager }
+    private val icons by lazy { TimerIcon(this) }
     private val island by lazy { LiveTimer.tryIsland(this) }
     private var standardOnly = false
     private val screen = object : BroadcastReceiver() {
@@ -200,15 +204,11 @@ class FocusSessionService : Service() {
         val title = when (timer.mode) {
             TimerMode.STOPWATCH -> "正计时"
             TimerMode.FOCUS -> "专注中"
-            TimerMode.SHORT_BREAK -> "短休息中"
-            TimerMode.LONG_BREAK -> "长休息中"
+            else -> "休息中"
         }
-
-        val subtitle = if (timer.activeTaskName.isNotBlank() && timer.mode.isWork) {
-            timer.activeTaskName
-        } else {
-            if (timer.mode.isWork) "自由专注 · 点击返回番茄钟" else "放松片刻 · 点击返回番茄钟"
-        }
+        val subtitle = if (timer.mode.isWork)
+            IslandContent.singleLine(timer.activeTaskName).ifBlank { "自由专注" }
+        else timer.mode.label
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
             action = MainActivity.ACTION_OPEN_TIMER
@@ -221,32 +221,43 @@ class FocusSessionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val pauseIntent = PendingIntent.getBroadcast(
-            this,
-            7501,
-            Intent(this, TimerAlarmReceiver::class.java).setAction(TimerAlarmReceiver.ACTION_PAUSE)
-                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val time = if(timer.isStopwatch) "" else countdownText(timer.endTimeMillis,now,interactive)
-        val note = NotificationCompat.Builder(this, TimerAlertHelper.CHANNEL_SESSION)
-            .setSmallIcon(R.drawable.ic_focus_notif)
-            .setContentTitle(if (timer.isStopwatch) title else
-                "$title · $time")
-            .setContentText(subtitle)
+        val time = if (timer.isStopwatch) "" else countdownText(timer.endTimeMillis, now, interactive)
+        val glyph = if (timer.mode.isWork) R.drawable.ic_timer_focus else R.drawable.ic_timer_break
+        val builder = Notification.Builder(this, TimerAlertHelper.CHANNEL_SESSION)
+            .setSmallIcon(glyph)
+            .setColor(if (timer.mode.isWork) Color.rgb(0, 133, 118) else Color.rgb(174, 100, 0))
+            .setContentTitle(subtitle)
+            .setContentText(if (timer.isStopwatch) title else "$title  ·  $time")
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setWhen(if (timer.isStopwatch) timer.runningSince - timer.spans.sumOf { it.end - it.start } else timer.endTimeMillis)
             .setShowWhen(timer.isStopwatch)
             .setUsesChronometer(timer.isStopwatch)
-            .setSilent(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(0, "暂停计时", pauseIntent)
-            .build()
-        if (enhanced) LiveTimer.attach(this,note,state,now,interactive,island,title,subtitle,time,pauseIntent)
+        if (Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        if (enhanced && !timer.isStopwatch) {
+            builder.setSmallIcon(icons.icon(timer, now, color = false))
+        }
+        val actions = IslandContent.controls(timer).associate { control ->
+            val command = when (control.key) {
+                IslandContent.EXTEND -> TimerAlarmReceiver.ACTION_EXTEND
+                IslandContent.SKIP -> TimerAlarmReceiver.ACTION_SKIP
+                else -> TimerAlarmReceiver.ACTION_NOTE_PAUSE
+            }
+            val intent = Intent(this, TimerAlarmReceiver::class.java)
+                .setAction(command)
+                .setData(Uri.parse("focus://timer/${timer.notificationKey}"))
+                .addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            val tap = PendingIntent.getBroadcast(this, 7501, intent, PendingIntent.FLAG_IMMUTABLE)
+            val action = Notification.Action.Builder(null as Icon?, control.title, tap).build()
+            builder.addAction(action)
+            control.key to action
+        }
+        val note = builder.build()
+        if (enhanced) LiveTimer.attach(note, state, now, interactive, island, title, subtitle, time, icons, actions)
         return note
     }
 

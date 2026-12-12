@@ -85,3 +85,27 @@ fun AppState.needsAmbient() = timer.isRunning && timer.mode.isWork && settings.a
 
 fun taskCounts(records: List<FocusRecord>) =
     records.filterNot { it.stopwatch }.groupingBy { it.taskId }.eachCount()
+
+// A notification may still be on screen while Room has already advanced a phase.
+// Give each running segment its own PendingIntent identity, including after an extension.
+internal val TimerSnapshot.notificationKey: String
+    get() = "${mode.id}/$startedAtMillis/${if (isStopwatch) runningSince else endTimeMillis}"
+
+internal val TimerSnapshot.extraSeconds: Int
+    get() {
+        val increment = when (mode) {
+            TimerMode.FOCUS -> 300
+            TimerMode.SHORT_BREAK, TimerMode.LONG_BREAK -> 60
+            TimerMode.STOPWATCH -> return 0
+        }
+        return if (isRunning && totalSeconds in 1..(10800 - increment)) increment else 0
+    }
+
+internal fun TimerSnapshot.extendedAt(now: Long): TimerSnapshot? {
+    val extra = extraSeconds
+    if (extra == 0 || endTimeMillis <= now) return null
+    val delta = extra * 1000L
+    // Shift both values so the start of the active span stays unchanged.
+    return copy(totalSeconds = totalSeconds + extra, remainingSeconds = remainingSeconds + extra,
+        segmentMillis = segmentMillis + delta, endTimeMillis = endTimeMillis + delta)
+}

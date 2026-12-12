@@ -300,7 +300,7 @@ object TimerAlertHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_FINISHED)
-            .setSmallIcon(R.drawable.ic_focus_notif)
+            .setSmallIcon(if (wasFocus) R.drawable.ic_timer_focus else R.drawable.ic_timer_break)
             .setContentTitle(if (wasFocus) "专注完成" else "休息结束")
             .setContentText(if (wasFocus) "该休息一下了，点击查看下一轮。" else "准备好开启下一轮专注了吗？")
             .setContentIntent(tapIntent)

@@ -13,6 +13,8 @@ import android.util.Log
 import cn.norlive.focus.MainActivity
 import cn.norlive.focus.data.FocusStore
 import cn.norlive.focus.data.TimerMode
+import cn.norlive.focus.data.notificationKey
+import cn.norlive.focus.data.due
 import cn.norlive.focus.widget.FocusWidget
 
 class TimerAlarmReceiver : BroadcastReceiver() {
@@ -36,8 +38,20 @@ class TimerAlarmReceiver : BroadcastReceiver() {
                 }
             }
         }) { app ->
+            // Widget pause/resume uses its own unscoped actions. Only accept
+            // notification commands from the still-current running segment.
+            if (action == ACTION_NOTE_PAUSE || action == ACTION_EXTEND || action == ACTION_SKIP) {
+                val timer = FocusStore.state.value.timer
+                if (!timer.isRunning || intent.dataString != "focus://timer/${timer.notificationKey}") return@execute
+                if (timer.due(System.currentTimeMillis())) {
+                    reconcile(app, timer.endTimeMillis)
+                    return@execute
+                }
+            }
             when (action) {
-                ACTION_PAUSE -> FocusStore.pauseTimer(app)
+                ACTION_PAUSE, ACTION_NOTE_PAUSE -> FocusStore.pauseTimer(app)
+                ACTION_EXTEND -> FocusStore.extendTimer(app)
+                ACTION_SKIP -> FocusStore.skipBreak(app)
                 ACTION_RESUME -> FocusStore.startTimer(app)
                 ACTION_TIMER_EXPIRED -> reconcile(app, expected)
                 else -> Unit
@@ -46,6 +60,9 @@ class TimerAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        internal const val ACTION_NOTE_PAUSE = "cn.norlive.focus.action.NOTE_PAUSE"
+        internal const val ACTION_SKIP = "cn.norlive.focus.action.SKIP_BREAK"
+        internal const val ACTION_EXTEND = "cn.norlive.focus.action.EXTEND"
         const val ACTION_TIMER_EXPIRED = "cn.norlive.focus.action.TIMER_EXPIRED"
         const val ACTION_PAUSE = "cn.norlive.focus.action.PAUSE"
         const val ACTION_RESUME = "cn.norlive.focus.action.RESUME"
