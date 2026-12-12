@@ -48,7 +48,7 @@ private data class ChartBar(
 )
 
 @Composable
-fun StatsScreen(state: AppState) {
+fun StatsScreen(state: AppState, today: java.time.LocalDate) {
     var periodDays by remember { mutableIntStateOf(7) } // 1 = today (hourly), 7 = week, 30 = month
     val since = FocusStore.startOfDaysAgo(periodDays - 1)
     val until = FocusStore.startOfDaysAgo(0).let {
@@ -92,7 +92,7 @@ fun StatsScreen(state: AppState) {
     ) {
         item {
             Spacer(Modifier.height(8.dp))
-            Text("专注统计", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            PageHeading("专注统计","每日目标  ·  ${state.settings.goalMinutes} 分钟")
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1 to "今日", 7 to "近 7 天", 30 to "近 30 天").forEach { (days, label) ->
@@ -117,7 +117,7 @@ fun StatsScreen(state: AppState) {
                 )
                 StatMetricCard(
                     title = "专注时长",
-                    value = formatDurationLabel(totalSeconds),
+                    value = duration(totalSeconds),
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -280,6 +280,26 @@ fun StatsScreen(state: AppState) {
             }
         }
 
+        item { Heatmap(state,today) }
+        if (filteredRecords.isNotEmpty()) item {
+            val groups = remember(filteredRecords, since, until) {
+                filteredRecords.groupBy { it.category }.mapValues { entry ->
+                    entry.value.sumOf { it.secondsIn(since, until) }.roundToInt()
+                }.toList().sortedByDescending { it.second }
+            }
+            Panel("分类用时") {
+                groups.forEach { (category, sec) ->
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        CategoryDot(category)
+                        Text("  "+category,Modifier.weight(1f))
+                        Text(duration(sec))
+                    }
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress={ (sec.toFloat()/totalSeconds.coerceAtLeast(1)).coerceIn(0f,1f) },
+                        modifier=Modifier.fillMaxWidth())
+                }
+            }
+        }
         item {
             Text("专注记录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
@@ -315,13 +335,14 @@ fun StatsScreen(state: AppState) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(rec.taskName, fontWeight = FontWeight.Medium)
                             Text(
-                                dateTimeFmt.format(Date(rec.endMillis)),
+                                dateTimeFmt.format(Date(rec.endMillis)) + " · " + rec.category +
+                                    if (rec.stopwatch) " · 正计时" else " · 番茄",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Text(
-                            "${(rec.secondsIn(since, until) / 60).roundToInt()} 分钟",
+                            duration(rec.secondsIn(since, until).roundToInt()),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -355,9 +376,4 @@ private fun StatMetricCard(title: String, value: String, modifier: Modifier = Mo
             )
         }
     }
-}
-
-private fun formatDurationLabel(seconds: Int): String {
-    val mins = seconds / 60
-    return if (mins >= 60) "${mins / 60}小时 ${mins % 60}分" else "$mins 分钟"
 }

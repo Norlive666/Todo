@@ -17,6 +17,9 @@ import cn.norlive.focus.R
 import cn.norlive.focus.data.FocusStore
 import cn.norlive.focus.data.TimerMode
 import cn.norlive.focus.data.useForegroundTimer
+import cn.norlive.focus.data.needsAmbient
+import cn.norlive.focus.data.due
+import cn.norlive.focus.audio.Ambience
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,76 +37,52 @@ class FocusSessionService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var tickJob: Job? = null
     private var inForeground = false
+    private val ambience by lazy { Ambience(this) }
 
     override fun onCreate() {
         super.onCreate()
-        FocusStore.init(this)
         TimerAlertHelper.createChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        FocusStore.init(this)
-        val state = FocusStore.state.value
-        val now = System.currentTimeMillis()
-
-        if (!state.useForegroundTimer()) {
-            stopSelfCleanly()
-            return START_NOT_STICKY
-        }
-
-        if (state.timer.endTimeMillis <= now) {
-            FocusStore.completeTimerIfDue(this, state.timer.endTimeMillis)
-            if (!FocusStore.state.value.useForegroundTimer()) {
-                stopSelfCleanly()
-                return START_NOT_STICKY
-            }
-        }
-
-        promoteOrUpdateForeground()
-        ensureTickerRunning()
+        if (!FocusStore.ready.value) {
+            FocusStore.execute(this, { serviceScope.launch { refreshSession() } }) { }
+        } else refreshSession()
         return START_STICKY
+    }
+
+    private fun refreshSession() {
+        val state = FocusStore.state.value
+        if (!state.useForegroundTimer()) { stopSelfCleanly(); return }
+        promoteOrUpdateForeground()
+        ambience.sync(state)
+        ensureTickerRunning()
     }
 
     private fun promoteOrUpdateForeground() {
         val notification = buildOngoingNotification()
-        if (!inForeground) {
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            } else {
-                0
-            }
-            ServiceCompat.startForeground(this, TimerAlertHelper.NOTIF_ID_SESSION, notification, type)
-            inForeground = true
-        } else {
-            val nm = getSystemService(NotificationManager::class.java)
-            try {
-                nm?.notify(TimerAlertHelper.NOTIF_ID_SESSION, notification)
-            } catch (_: SecurityException) {
-                // Ignore if notification permission revoked mid-session
-            }
-        }
+        val type = if (Build.VERSION.SDK_INT >= 34) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                (if (FocusStore.state.value.needsAmbient()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        } else 0
+        ServiceCompat.startForeground(this, TimerAlertHelper.NOTIF_ID_SESSION, notification, type)
+        inForeground = true
     }
 
     private fun ensureTickerRunning() {
         tickJob?.cancel()
+        val snapshot = FocusStore.state.value.timer
+        if (snapshot.isStopwatch) return
         tickJob = serviceScope.launch {
             while (isActive) {
-                val state = FocusStore.state.value
-                val timer = state.timer
-                if (!state.useForegroundTimer()) {
-                    stopSelfCleanly()
+                val left = snapshot.endTimeMillis - System.currentTimeMillis()
+                if (left <= 0) {
+                    FocusStore.execute(this@FocusSessionService) {
+                        FocusStore.completeTimerIfDue(it, snapshot.endTimeMillis)
+                    }
                     break
                 }
-                val now = System.currentTimeMillis()
-                if (now >= timer.endTimeMillis) {
-                    FocusStore.completeTimerIfDue(this@FocusSessionService, timer.endTimeMillis)
-                    if (!FocusStore.state.value.useForegroundTimer()) {
-                        stopSelfCleanly()
-                        break
-                    }
-                }
-                // Android draws the countdown. Recheck wall time after clock changes.
-                delay((timer.endTimeMillis - now).coerceIn(100L, 60_000L))
+                delay(minOf(left, 60_000L))
             }
         }
     }
@@ -111,15 +90,16 @@ class FocusSessionService : Service() {
     private fun buildOngoingNotification(): Notification {
         val timer = FocusStore.state.value.timer
         val title = when (timer.mode) {
+            TimerMode.STOPWATCH -> "正计时"
             TimerMode.FOCUS -> "专注中"
             TimerMode.SHORT_BREAK -> "短休息中"
             TimerMode.LONG_BREAK -> "长休息中"
         }
 
-        val subtitle = if (timer.activeTaskName.isNotBlank() && timer.mode == TimerMode.FOCUS) {
+        val subtitle = if (timer.activeTaskName.isNotBlank() && timer.mode.isWork) {
             timer.activeTaskName
         } else {
-            if (timer.mode == TimerMode.FOCUS) "自由专注 · 点击返回番茄钟" else "放松片刻 · 点击返回番茄钟"
+            if (timer.mode.isWork) "自由专注 · 点击返回番茄钟" else "放松片刻 · 点击返回番茄钟"
         }
 
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -147,10 +127,10 @@ class FocusSessionService : Service() {
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setWhen(timer.endTimeMillis)
+            .setWhen(if (timer.isStopwatch) timer.runningSince - timer.spans.sumOf { it.end - it.start } else timer.endTimeMillis)
             .setShowWhen(true)
             .setUsesChronometer(true)
-            .setChronometerCountDown(true)
+            .setChronometerCountDown(!timer.isStopwatch)
             .setSilent(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -170,6 +150,7 @@ class FocusSessionService : Service() {
 
     override fun onDestroy() {
         tickJob?.cancel()
+        ambience.close()
         serviceScope.cancel()
         if (inForeground) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -190,7 +171,6 @@ class FocusSessionService : Service() {
 
         fun startOrUpdate(context: Context) {
             val appCtx = context.applicationContext
-            FocusStore.init(appCtx)
             if (!FocusStore.state.value.useForegroundTimer()) {
                 appCtx.stopService(Intent(appCtx, FocusSessionService::class.java))
                 return
@@ -205,7 +185,6 @@ class FocusSessionService : Service() {
 
         fun sync(context: Context) {
             val appCtx = context.applicationContext
-            FocusStore.init(appCtx)
             if (FocusStore.state.value.useForegroundTimer()) {
                 startOrUpdate(appCtx)
             } else {

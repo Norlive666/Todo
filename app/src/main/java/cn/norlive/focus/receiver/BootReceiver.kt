@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import cn.norlive.focus.data.FocusStore
+import cn.norlive.focus.data.due
 import cn.norlive.focus.timer.FocusSessionService
 import cn.norlive.focus.timer.TimerAlarmReceiver
 import cn.norlive.focus.timer.TimerAlertHelper
@@ -18,17 +19,20 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        FocusStore.init(context)
-        TimerAlertHelper.createChannels(context)
+        val pending = goAsync()
+        FocusStore.execute(context, { pending.finish() }) { app ->
+            TimerAlertHelper.createChannels(app)
 
-        val timer = FocusStore.state.value.timer
-        if (timer.isRunning) {
-            if (timer.endTimeMillis <= System.currentTimeMillis()) {
-                FocusStore.completeTimerIfDue(context, timer.endTimeMillis)
-            } else {
-                TimerAlarmReceiver.scheduleAlarm(context, timer.endTimeMillis)
-                FocusSessionService.startOrUpdate(context)
+            val timer = FocusStore.state.value.timer
+            if (timer.isRunning) {
+                if (timer.due(System.currentTimeMillis())) {
+                    FocusStore.completeTimerIfDue(app, timer.endTimeMillis)
+                } else {
+                    if (!timer.isStopwatch) TimerAlarmReceiver.scheduleAlarm(app, timer.endTimeMillis)
+                    FocusSessionService.startOrUpdate(app)
+                }
             }
+            cn.norlive.focus.widget.FocusWidget.refresh(app, FocusStore.state.value)
         }
     }
 }

@@ -10,14 +10,17 @@ import cn.norlive.focus.data.FocusStore
 
 class TimerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        FocusStore.init(context)
-        when (intent.action) {
-            ACTION_PAUSE -> FocusStore.pauseTimer(context)
-            ACTION_RESUME -> FocusStore.startTimer(context)
-            ACTION_TIMER_EXPIRED -> {
-                val endMillis = intent.getLongExtra(EXTRA_END_MILLIS, -1L)
-                FocusStore.completeTimerIfDue(context, endMillis)
+        val pending = goAsync()
+        FocusStore.execute(context, { pending.finish() }) { app ->
+            when (intent.action) {
+                ACTION_PAUSE -> FocusStore.pauseTimer(app)
+                ACTION_RESUME -> FocusStore.startTimer(app)
+                ACTION_TIMER_EXPIRED -> {
+                    val endMillis = intent.getLongExtra(EXTRA_END_MILLIS, -1L)
+                    FocusStore.completeTimerIfDue(app, endMillis)
+                }
             }
+            cn.norlive.focus.widget.FocusWidget.refresh(app, FocusStore.state.value)
         }
     }
 

@@ -19,10 +19,10 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Test and build preview
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        run: gradle --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - uses: actions/upload-artifact@v4
         with:
-          name: Focus-2.2.1-preview
+          name: Focus-3.3.0-preview
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Build private release when configured
@@ -44,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
-          name: Focus-2.2.1-release
+          name: Focus-3.3.0-release
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: ignore

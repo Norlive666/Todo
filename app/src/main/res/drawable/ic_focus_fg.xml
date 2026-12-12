@@ -1,45 +1,11 @@
-<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Stylized coral tomato body -->
-    <path
-        android:fillColor="#E8654F"
-        android:pathData="M54,36.5C67,36.5 77,45.8 77,58.5C77,71.2 67,80 54,80C41,80 31,71.2 31,58.5C31,45.8 41,36.5 54,36.5Z" />
-    <!-- Subtle warm upper highlight -->
-    <path
-        android:fillColor="#F07F6B"
-        android:fillAlpha="0.35"
-        android:pathData="M54,39.5C63.5,39.5 71,44.5 72.8,51.5C67.5,47.2 61.2,45 54,45C46.8,45 40.5,47.2 35.2,51.5C37,44.5 44.5,39.5 54,39.5Z" />
-    <!-- Fresh mint-sage twin leaves -->
-    <path
-        android:fillColor="#55C595"
-        android:pathData="M53.5,37C48.5,36.8 42.5,33.5 40.5,29C45.5,28.5 51.2,31.2 53.5,37Z" />
-    <path
-        android:fillColor="#44B082"
-        android:pathData="M54.5,37C59.5,36.8 65.5,33.5 67.5,29C62.5,28.5 56.8,31.2 54.5,37Z" />
-    <!-- Center stem -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,26.5L54,36.5"
-        android:strokeWidth="3.2"
-        android:strokeColor="#6BD4A6"
-        android:strokeLineCap="round" />
-    <!-- Minimalist inner focus dial arc (270 deg) -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,46.5A12,12 0,1 1,42 58.5"
-        android:strokeWidth="3.4"
-        android:strokeColor="#FFF7F2"
-        android:strokeLineCap="round" />
-    <!-- Clock hands -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,51.5L54,58.5L59.5,61.8"
-        android:strokeWidth="3.2"
-        android:strokeColor="#FFF7F2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+ android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+ <path android:fillColor="#FF8267" android:pathData="M54,36 C39,30 27,43 28,58 C29,73 40,81 54,81 C68,81 79,73 80,58 C81,43 69,30 54,36 Z"/>
+ <path android:fillColor="#E75540" android:pathData="M30,66 C48,76 68,68 78,48 C85,69 68,83 51,81 Q36,80 30,66Z"/>
+ <path android:fillColor="#92E4BF" android:pathData="M54,34 Q42,34 39,26 Q50,23 54,34 M55,34 Q57,22 70,25 Q67,35 55,34"/>
+ <path android:strokeColor="#FFF7E5" android:strokeWidth="4.2" android:strokeLineCap="round"
+    android:pathData="M54,42 A15.5,15.5 0,1 1,38.5 57.5"/>
+ <path android:strokeColor="#FFF7E5" android:strokeWidth="4.2" android:strokeLineCap="round"
+    android:strokeLineJoin="round" android:pathData="M54,49 V57.5 L61,61"/>
+ <path android:fillColor="#FFF7E5" android:pathData="M41.7,44.3 a2.6,2.6 0,1 1,0,5.2 a2.6,2.6 0,1 1,0,-5.2"/>
 </vector>

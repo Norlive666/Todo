@@ -119,7 +119,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        FocusStore.init(this)
         TimerAlertHelper.createChannels(this)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -177,9 +176,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        FocusStore.init(this)
-        FocusStore.completeTimerIfDue(this)
-        FocusSessionService.sync(this)
+        FocusStore.execute(this) {
+            FocusStore.completeTimerIfDue(it)
+            FocusSessionService.sync(it)
+            cn.norlive.focus.widget.FocusWidget.refresh(it, FocusStore.state.value)
+        }
         statusRefreshToken++
     }
 

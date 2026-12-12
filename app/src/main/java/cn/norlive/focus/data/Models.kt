@@ -3,7 +3,10 @@ package cn.norlive.focus.data
 enum class TimerMode(val id: String, val label: String) {
     FOCUS("focus", "专注"),
     SHORT_BREAK("short", "短休息"),
-    LONG_BREAK("long", "长休息");
+    LONG_BREAK("long", "长休息"),
+    STOPWATCH("up", "正计时");
+
+    val isWork get() = this == FOCUS || this == STOPWATCH
 
     companion object {
         fun fromId(id: String?): TimerMode = entries.firstOrNull { it.id == id } ?: FOCUS
@@ -23,9 +26,19 @@ data class TimerSettings(
     val finishedSound: Boolean = false,
     val breakFinishedVibration: Boolean = true,
     val breakFinishedSound: Boolean = false,
-    val headphonesOnly: Boolean = false
+    val headphonesOnly: Boolean = false,
+    val goalMinutes: Int = 120,
+    val haptics: Boolean = true,
+    val ambient: String = "off",
+    val ambientVolume: Int = 25,
+    val cueVolume: Int = 70,
+    val focusTone: Int = 0,
+    val breakTone: Int = 1,
+    val autoImmersive: Boolean = false,
+    val keepAwake: Boolean = true
 ) {
     fun durationSeconds(mode: TimerMode): Int = when (mode) {
+        TimerMode.STOPWATCH -> 0
         TimerMode.FOCUS -> focusMinutes.coerceIn(1, 180) * 60
         TimerMode.SHORT_BREAK -> shortBreakMinutes.coerceIn(1, 60) * 60
         TimerMode.LONG_BREAK -> longBreakMinutes.coerceIn(1, 120) * 60
@@ -36,7 +49,8 @@ data class FocusTask(
     val id: String,
     val name: String,
     val estimatedPomodoros: Int = 1,
-    val done: Boolean = false
+    val done: Boolean = false,
+    val category: String = "未分类"
 )
 
 data class FocusRecord(
@@ -45,7 +59,9 @@ data class FocusRecord(
     val startMillis: Long,
     val endMillis: Long,
     val durationSeconds: Int,
-    val spans: List<FocusSpan> = emptyList()
+    val spans: List<FocusSpan> = emptyList(),
+    val category: String = "未分类",
+    val stopwatch: Boolean = false
 )
 
 data class ImportResult(
@@ -63,9 +79,12 @@ data class TimerSnapshot(
     val activeTaskId: String? = null,
     val activeTaskName: String = "",
     val segmentMillis: Long = remainingSeconds * 1000L,
-    val spans: List<FocusSpan> = emptyList()
+    val spans: List<FocusSpan> = emptyList(),
+    val runningSince: Long = 0L,
+    val activeCategory: String = "未分类"
 ) {
-    val isRunning: Boolean get() = endTimeMillis > 0L
+    val isStopwatch: Boolean get() = mode == TimerMode.STOPWATCH
+    val isRunning: Boolean get() = if (isStopwatch) runningSince > 0L else endTimeMillis > 0L
     val isStarted: Boolean get() = startedAtMillis > 0L
 
     fun liveRemainingSeconds(nowMillis: Long = System.currentTimeMillis()): Int {

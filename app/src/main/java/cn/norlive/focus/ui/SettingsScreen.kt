@@ -1,6 +1,10 @@
 package cn.norlive.focus.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Slider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,18 +71,45 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Spacer(Modifier.height(8.dp))
-            Text("设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(
-                "自定义番茄节奏、提醒音效与数据备份",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            PageHeading("设置", "专注节奏、声音与本地数据")
+        }
+        item {
+            Panel("每日目标与显示") {
+                DurationField("每日专注（分钟）", s.goalMinutes, 1, 1440, true) { v ->
+                    onUpdateSettings { it.copy(goalMinutes=v) }
+                }
+                SwitchRow("开始计时后进入沉浸模式", s.autoImmersive) { v -> onUpdateSettings { it.copy(autoImmersive=v) } }
+                SwitchRow("沉浸模式下屏幕常亮", s.keepAwake) { v -> onUpdateSettings { it.copy(keepAwake=v) } }
+                SwitchRow("操作触感", s.haptics) { v -> onUpdateSettings { it.copy(haptics=v) } }
+                SwitchRow("深色模式", s.darkTheme) { v -> onUpdateSettings { it.copy(darkTheme=v) } }
+            }
+        }
+        item {
+            Panel("专注环境音") {
+                val codes = listOf("off","white","brown","waves")
+                Options(listOf("关闭","白噪音","棕噪音","海浪"), codes.indexOf(s.ambient)) { i ->
+                    onUpdateSettings { it.copy(ambient=codes[i]) }
+                }
+                Volume("环境音量",s.ambientVolume) { v -> onUpdateSettings { it.copy(ambientVolume=v) } }
+                Text("专注和正计时期间循环播放。暂停或休息时停止。播放期间会显示常驻通知。",
+                    style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+        }
+        item {
+            Panel("结束铃声") {
+                val tones = listOf("水晶","和弦","木音","暮色")
+                Text("专注结束")
+                Options(tones,s.focusTone) { i -> onUpdateSettings { it.copy(focusTone=i) } }
+                Text("休息结束")
+                Options(tones,s.breakTone) { i -> onUpdateSettings { it.copy(breakTone=i) } }
+                Volume("铃声音量",s.cueVolume) { v -> onUpdateSettings { it.copy(cueVolume=v) } }
+                Text("在下方提醒设置中开启提示音和试听。",style=MaterialTheme.typography.bodySmall)
+            }
         }
 
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
@@ -115,7 +146,7 @@ fun SettingsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
@@ -126,7 +157,7 @@ fun SettingsScreen(
                     SwitchRow("后台计时与常驻倒计时", s.countdownNotification) { v ->
                         onUpdateSettings { it.copy(countdownNotification = v) }
                     }
-                    if (!s.countdownNotification) {
+                    if (!s.countdownNotification && s.ambient == "off") {
                         Text(if (exactAlarmAllowed) "后台仅使用系统闹钟提醒。" else "未开启精确闹钟，息屏后提醒可能延迟。",
                             style = MaterialTheme.typography.bodySmall)
                     }
@@ -160,7 +191,7 @@ fun SettingsScreen(
                         onUpdateSettings { it.copy(breakFinishedSound = v) }
                     }
 
-                    SwitchRow("仅耳机提示音", s.headphonesOnly) { v ->
+                    SwitchRow("仅耳机播放铃声与环境音", s.headphonesOnly) { v ->
                         onUpdateSettings { it.copy(headphonesOnly = v) }
                     }
                     Text("使用媒体音量。仅耳机模式下，无法确认耳机输出时静音。蓝牙音箱也可能被识别为耳机；需要绝对安静时请只开震动。",
@@ -196,24 +227,7 @@ fun SettingsScreen(
 
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("外观", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    SwitchRow("深色模式（石墨主题）", s.darkTheme) { v ->
-                        onUpdateSettings { it.copy(darkTheme = v) }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
@@ -259,7 +273,7 @@ fun SettingsScreen(
 
         item {
             Text(
-                text = "Focus 专注 · 2.2.1",
+                text = "Focus 专注 · 3.3.0",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 12.dp),
@@ -311,7 +325,7 @@ private fun DurationField(
         OutlinedTextField(
             value = text,
             onValueChange = { raw ->
-                val digits = raw.filter(Char::isDigit).take(3)
+                val digits = raw.filter(Char::isDigit).take(max.toString().length)
                 text = digits
             },
             enabled = enabled,
@@ -321,4 +335,20 @@ private fun DurationField(
             modifier = Modifier.width(92.dp).onFocusChanged { if (it.isFocused) editing = true else finish() }
         )
     }
+}
+
+@Composable
+private fun Options(labels: List<String>, selected: Int, change: (Int)->Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        labels.forEachIndexed { i, text ->
+            FilterChip(selected=i==selected,onClick={change(i)},label={Text(text)})
+        }
+    }
+}
+
+@Composable
+private fun Volume(label: String, volume: Int, save: (Int)->Unit) {
+    var current by remember(volume) { mutableStateOf(volume.toFloat()) }
+    Text("$label  ${current.toInt()}%",style=MaterialTheme.typography.labelLarge)
+    Slider(value=current,onValueChange={current=it},valueRange=0f..100f,onValueChangeFinished={save(current.toInt())})
 }

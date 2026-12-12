@@ -7,7 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val WarmLightColors = lightColorScheme(
-    primary = Color(0xFFDA624E),
+    primary = Color(0xFFB73F2D),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFFBE2DC),
     onPrimaryContainer = Color(0xFF5D1D13),
@@ -16,17 +16,17 @@ private val WarmLightColors = lightColorScheme(
     secondaryContainer = Color(0xFFEDE7DF),
     onSecondaryContainer = Color(0xFF332A24),
     background = Color(0xFFF5F3EE),
-    onBackground = Color(0xFF1F1C18),
+    onBackground = Color(0xFF22282B),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF1F1C18),
+    onSurface = Color(0xFF22282B),
     surfaceVariant = Color(0xFFECE8E0),
-    onSurfaceVariant = Color(0xFF686058),
+    onSurfaceVariant = Color(0xFF5B6267),
     outline = Color(0xFFDCD6CC),
     error = Color(0xFFC9423B)
 )
 
 private val GraphiteDarkColors = darkColorScheme(
-    primary = Color(0xFFE77B68),
+    primary = Color(0xFFFF9984),
     onPrimary = Color(0xFF280B07),
     primaryContainer = Color(0xFF4C231D),
     onPrimaryContainer = Color(0xFFFFD9D2),
@@ -36,7 +36,7 @@ private val GraphiteDarkColors = darkColorScheme(
     onSecondaryContainer = Color(0xFFE5DFD9),
     background = Color(0xFF16171A),
     onBackground = Color(0xFFECEAE6),
-    surface = Color(0xFF202226),
+    surface = Color(0xFF212429),
     onSurface = Color(0xFFECEAE6),
     surfaceVariant = Color(0xFF2A2D33),
     onSurfaceVariant = Color(0xFFA29E98),

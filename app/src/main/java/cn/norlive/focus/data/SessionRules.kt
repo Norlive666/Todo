@@ -3,15 +3,21 @@ package cn.norlive.focus.data
 data class FocusSpan(val start: Long, val end: Long)
 
 fun TimerSnapshot.due(now: Long, expected: Long = -1L): Boolean =
-    isRunning && endTimeMillis <= now && (expected <= 0L || endTimeMillis == expected)
+    !isStopwatch && isRunning && endTimeMillis <= now && (expected <= 0L || endTimeMillis == expected)
 
 fun TimerSnapshot.activeThrough(now: Long): List<FocusSpan> {
+    if (isStopwatch) return if (runningSince > 0 && now > runningSince)
+        spans + FocusSpan(runningSince, now) else spans
     val from = endTimeMillis - segmentMillis
     val until = minOf(now, endTimeMillis)
     return if (isRunning && until > from) spans + FocusSpan(from, until) else spans
 }
 
 fun TimerSnapshot.pausedAt(now: Long): TimerSnapshot {
+    if (isStopwatch) {
+        require(isRunning)
+        return copy(spans = activeThrough(now), runningSince = 0)
+    }
     require(isRunning && now < endTimeMillis)
     val left = (endTimeMillis - now).coerceAtMost(segmentMillis)
     return copy(remainingSeconds = ((left + 999) / 1000).toInt(),
@@ -35,11 +41,11 @@ data class TaskMerge(val tasks: List<FocusTask>, val idMap: Map<String, String>)
 fun mergeTasks(local: List<FocusTask>, incoming: List<FocusTask>): TaskMerge {
     val tasks = local.toMutableList()
     val ids = local.map { it.id }.toMutableSet()
-    val byName = local.groupBy { it.name }
+    val byName = local.groupBy { it.name to it.category }
     val map = mutableMapOf<String, String>()
     val used = incoming.map { it.id }.filter { it in ids }.toMutableSet()
     for (task in incoming) {
-        val match = byName[task.name]?.singleOrNull()?.id
+        val match = byName[task.name to task.category]?.singleOrNull()?.id
         val id = when {
             task.id in ids -> task.id
             match != null && match !in used -> match
@@ -55,4 +61,25 @@ fun mergeTasks(local: List<FocusTask>, incoming: List<FocusTask>): TaskMerge {
     return TaskMerge(tasks, map)
 }
 
-fun AppState.useForegroundTimer() = timer.isRunning && settings.countdownNotification
+fun AppState.useForegroundTimer() = timer.isRunning && (settings.countdownNotification || needsAmbient())
+
+fun TimerSnapshot.elapsedMillis(now: Long): Long = spans.sumOf { it.end - it.start } +
+    if (isStopwatch && runningSince > 0L) (now - runningSince).coerceAtLeast(0) else 0L
+
+fun TimerSnapshot.displaySeconds(now: Long): Int = if (isStopwatch)
+    (elapsedMillis(now) / 1000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+else liveRemainingSeconds(now)
+
+fun TimerSnapshot.finishStopwatch(now: Long): FocusRecord? {
+    if (!isStopwatch || !isStarted) return null
+    val active = activeThrough(now)
+    val seconds = displaySeconds(now)
+    if (seconds < 1 || active.isEmpty()) return null
+    return FocusRecord(activeTaskId, activeTaskName.ifBlank { "自由专注" },
+        startedAtMillis, active.last().end, seconds, active, activeCategory, true)
+}
+
+fun AppState.needsAmbient() = timer.isRunning && timer.mode.isWork && settings.ambient != "off"
+
+fun taskCounts(records: List<FocusRecord>) =
+    records.filterNot { it.stopwatch }.groupingBy { it.taskId }.eachCount()

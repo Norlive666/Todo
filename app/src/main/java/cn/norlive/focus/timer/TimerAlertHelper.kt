@@ -10,7 +10,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.AudioDeviceInfo
+import cn.norlive.focus.audio.isHeadset
 import android.media.AudioRouting
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
@@ -150,7 +150,7 @@ object TimerAlertHelper {
                 vibratePattern(context, forFocus = wasFocus)
             }
             if (shouldPlaySound) {
-                playFinishedSound(context, wasFocus, settings.headphonesOnly)
+                playFinishedSound(context, wasFocus, settings)
             }
         } finally {
             try {
@@ -164,8 +164,8 @@ object TimerAlertHelper {
     fun testVibration(context: Context, forFocus: Boolean = true): Boolean =
         vibratePattern(context, forFocus)
 
-    fun testSound(context: Context, focus: Boolean, headphonesOnly: Boolean) =
-        playFinishedSound(context, focus, headphonesOnly)
+    fun testSound(context: Context, focus: Boolean, settings: TimerSettings) =
+        playFinishedSound(context, focus, settings)
 
     @Suppress("DEPRECATION")
     fun vibratePattern(context: Context, forFocus: Boolean): Boolean {
@@ -211,16 +211,12 @@ object TimerAlertHelper {
 
     private var cleanup: (() -> Unit)? = null
 
-    private fun AudioDeviceInfo?.isHeadset() = when (this?.type) {
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-        AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID -> true
-        else -> false
-    }
-
     // Connected devices alone do not tell us the current route. Start muted in
     // private mode, check the live output, then stop on any unexpected handoff.
-    private fun playFinishedSound(context: Context, focus: Boolean, privateMode: Boolean): Boolean {
+    private fun playFinishedSound(context: Context, focus: Boolean, settings: TimerSettings): Boolean {
+        val privateMode = settings.headphonesOnly
+        val volume = settings.cueVolume / 100f
+        if (volume <= 0f) return false
         cleanup?.invoke()
         val app = context.applicationContext
         val audio = app.getSystemService(AudioManager::class.java) ?: return false
@@ -240,7 +236,7 @@ object TimerAlertHelper {
                 if (!headset && (privateMode || wasHeadset)) cleanup?.invoke()
                 else if (headset) {
                     wasHeadset = true
-                    player.setVolume(1f, 1f)
+                    player.setVolume(volume, volume)
                 }
             }
         }
@@ -258,12 +254,17 @@ object TimerAlertHelper {
                 IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
             player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-            val res = if (focus) R.raw.focus_done else R.raw.break_done
+            val res = when (if (focus) settings.focusTone else settings.breakTone) {
+                1 -> R.raw.break_done
+                2 -> R.raw.wood
+                3 -> R.raw.dusk
+                else -> R.raw.focus_done
+            }
             app.resources.openRawResourceFd(res).use { fd ->
                 requireNotNull(fd)
                 player.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
             }
-            if (privateMode) player.setVolume(0f, 0f)
+            if (privateMode) player.setVolume(0f, 0f) else player.setVolume(volume, volume)
             player.addOnRoutingChangedListener(listener, mainHandler)
             player.setOnCompletionListener { release() }
             player.setOnErrorListener { _, _, _ -> release(); true }
@@ -272,7 +273,7 @@ object TimerAlertHelper {
                     runCatching {
                         mp.start()
                         wasHeadset = mp.routedDevice.isHeadset()
-                        if (privateMode && wasHeadset) mp.setVolume(1f, 1f)
+                        if (privateMode && wasHeadset) mp.setVolume(volume, volume)
                     }.onFailure { release() }
                 }
             }
